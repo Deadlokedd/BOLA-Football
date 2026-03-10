@@ -9,14 +9,12 @@ requires-python = ">=3.11"
 dependencies = [
     "opencv-python<4.10",
     "numpy<2.0.0",
-    "realesrgan>=0.3",
-    "basicsr-fixed>=1.4",
-    "lapx>=0.5",
     "torch==2.1.0",
     "torchvision==0.16.0",
     "mmengine",
     "mmdet",
     "mmpose",
+    "chumpy==0.70",
 ]
 
 [tool.setuptools.packages.find]

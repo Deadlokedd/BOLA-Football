@@ -1,6 +1,9 @@
 # Vision
 
-![Image](https://github.com/user-attachments/assets/f6760e55-6f45-42f5-b4c9-e7a09e65b030)
+<p align="center">
+  <img src="https://github.com/user-attachments/assets/05b06217-6995-4ee5-878f-7d57e270c40c" width="45%" alt="Resultado 1">
+  <img src="https://github.com/user-attachments/assets/5dd0208d-fe0a-41ea-8b2e-130e2184521c" width="45%" alt="Resultado 2">
+</p>
 
 ## Estructura
 
@@ -9,35 +12,44 @@ vision/
 ├── pyproject.toml                     # Paquete instalable con pip
 ├── scripts/
 │   └── setup.sh                       # Creación de venv + instalación
-├── src/                               # Paquete Python principal
-│   ├── __init__.py
-│   ├── config.py                      # Parámetros de modelo de pose
+├── src/                               
+│   ├── __init__.py                    # API pública del módulo
+│   ├── config.py                      # Parámetros de modelos, vídeo, campo y homografía
 │   ├── paths.py                       # Rutas I/O (solo para CLI)
-│   ├── pipeline.py                    # Lógica principal
 │   ├── main.py                        # Script CLI
+│   ├── pipeline.py                    # Orquestador del pipeline de detección de fuera de juego
+│   ├── pose2d.py                      # Estimación de pose 2D 
+│   ├── pose3d.py                      # Lifting 3D con MotionBERT
+│   ├── homography.py                  # Calibración de homografía (manual / hardcoded)
+│   ├── projection.py                  # Proyección de keypoints elevados sobre el campo
+│   ├── visualization.py               # Visualización
 │   └── utils/
-│       └── io_handler.py              # I/O de archivos y directorios
-└── experiments/                       # Scripts de pruebas
-    └── gpu_info.py
+│       ├── io_handler.py              # I/O de archivos y directorios
+│       └── video.py                   # Extracción de clips y lectura de frames con ffmpeg/OpenCV
+└── extras/                            
+    ├── gpu_info.py                    # Información de GPU
+    └── field.html                     # Visualización HTML del campo
 ```
 
 ## Instalación
 
 ### Requisitos previos
 
-- Python ≥ 3.10
-- GPU con CUDA
+- Ubuntu / Debian (u otro sistema basado en APT)
+- Python 3.11
+- GPU con CUDA (recomendado) o CPU
+- `ffmpeg` instalado en el sistema
 
 ### Crear entorno e instalar dependencias
 
 ```bash
 cd vision
-bash scripts/setup.sh # Si el usuario (Windows/Linux) no tiene GPU, añadir flag --cpu
-source .venv/bin/activate # Linux / macOS
-.\.venv\Scripts\Activate.ps1 # Windows
+bash scripts/setup.sh          # GPU con CUDA 12.1 (por defecto)
+bash scripts/setup.sh --cpu    # Sin GPU
+source .venv/bin/activate
 ```
 
-El script `setup.sh` crea el entorno virtual e instala el paquete con sus dependencias.
+El script `setup.sh` instala Python 3.11 (si no está disponible), crea el entorno virtual e instala todas las dependencias.
 
 ## Uso
 
@@ -47,5 +59,4 @@ El script `setup.sh` crea el entorno virtual e instala el paquete con sus depend
 python -m src.main
 ```
 
-Las imágenes de entrada se leen de `data/raw/images/` (formato `match*_0.jpg`)
-y los resultados se guardan en `data/results/`.
+Los vídeos de entrada se leen de `data/raw/videos/` y los resultados se guardan en `data/results/visualization/`.

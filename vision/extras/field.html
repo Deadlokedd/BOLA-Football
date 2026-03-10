@@ -1,0 +1,277 @@
+<!DOCTYPE html>
+<html lang="es">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>geometria_campo</title>
+    <style>
+        body {
+            font-family: system-ui, -apple-system, sans-serif;
+            background-color: #ffffff;
+            /* Fondo blanco */
+            color: #000000;
+            /* Texto negro */
+            margin: 0;
+            padding: 20px;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+        }
+
+        .header {
+            text-align: center;
+            margin-bottom: 20px;
+        }
+
+        .header h2 {
+            color: #000000;
+            /* Título negro */
+            margin-bottom: 5px;
+        }
+
+        .main-container {
+            display: flex;
+            flex-direction: row;
+            gap: 30px;
+            max-width: 1400px;
+            width: 100%;
+            justify-content: center;
+            align-items: flex-start;
+        }
+
+        canvas {
+            background-color: #ffffff;
+            border: 2px solid #000;
+            box-shadow: 0 10px 30px rgba(0, 0, 0, 0.1);
+        }
+
+        .sidebar {
+            background: #f5f5f5;
+            /* Fondo gris muy claro para contraste sutil */
+            border: 1px solid #ddd;
+            padding: 15px 25px;
+            border-radius: 8px;
+            width: 250px;
+            height: 544px;
+            overflow-y: auto;
+            box-sizing: border-box;
+        }
+
+        .sidebar h3 {
+            margin-top: 0;
+            border-bottom: 1px solid #ccc;
+            padding-bottom: 10px;
+            color: #000000;
+        }
+
+        ul {
+            list-style-type: none;
+            padding: 0;
+            margin: 0;
+            font-size: 15px;
+        }
+
+        li {
+            margin: 8px 0;
+            display: flex;
+            align-items: center;
+            border-bottom: 1px solid #eaeaea;
+            padding-bottom: 5px;
+        }
+
+        .point-number {
+            background-color: #f44336;
+            color: white;
+            font-weight: bold;
+            width: 22px;
+            height: 22px;
+            border-radius: 50%;
+            display: inline-flex;
+            justify-content: center;
+            align-items: center;
+            margin-right: 15px;
+            font-size: 12px;
+            flex-shrink: 0;
+        }
+
+        .sidebar::-webkit-scrollbar {
+            width: 8px;
+        }
+
+        .sidebar::-webkit-scrollbar-track {
+            background: #f1f1f1;
+            border-radius: 4px;
+        }
+
+        .sidebar::-webkit-scrollbar-thumb {
+            background: #bbb;
+            border-radius: 4px;
+        }
+    </style>
+</head>
+
+<body>
+
+    <div class="header">
+        <h2>Mapa de coordenadas</h2>
+        <p>(0,0) en la esquina inferior izquierda.</p>
+    </div>
+
+    <div class="main-container">
+        <div>
+            <canvas id="pitchCanvas" width="840" height="544"></canvas>
+        </div>
+
+        <div class="sidebar">
+            <h3>Coordenadas</h3>
+            <ul id="legend"></ul>
+        </div>
+    </div>
+
+    <script>
+        const canvas = document.getElementById('pitchCanvas');
+        const ctx = canvas.getContext('2d');
+
+        const SCALE = 8;
+        const PITCH_LENGTH = 105;
+        const PITCH_WIDTH = 68;
+        const CENTER_X = PITCH_LENGTH / 2;
+        const CENTER_Y = PITCH_WIDTH / 2;
+
+        function toCanvas(x, y) {
+            return {
+                cx: x * SCALE,
+                cy: canvas.height - (y * SCALE)
+            };
+        }
+
+        function drawLine(x1, y1, x2, y2) {
+            const p1 = toCanvas(x1, y1);
+            const p2 = toCanvas(x2, y2);
+            ctx.beginPath();
+            ctx.moveTo(p1.cx, p1.cy);
+            ctx.lineTo(p2.cx, p2.cy);
+            ctx.stroke();
+        }
+
+        function drawPitch() {
+            ctx.strokeStyle = '#000000';
+            ctx.lineWidth = 2;
+
+            // Bordes exteriores
+            drawLine(0, 0, PITCH_LENGTH, 0);
+            drawLine(PITCH_LENGTH, 0, PITCH_LENGTH, PITCH_WIDTH);
+            drawLine(PITCH_LENGTH, PITCH_WIDTH, 0, PITCH_WIDTH);
+            drawLine(0, PITCH_WIDTH, 0, 0);
+
+            // Línea central
+            drawLine(CENTER_X, 0, CENTER_X, PITCH_WIDTH);
+
+            // Círculo central
+            const center = toCanvas(CENTER_X, CENTER_Y);
+            ctx.beginPath();
+            ctx.arc(center.cx, center.cy, 9.15 * SCALE, 0, Math.PI * 2);
+            ctx.stroke();
+
+            // --- LADO IZQUIERDO ---
+            // Área grande
+            drawLine(0, 13.84, 16.5, 13.84);
+            drawLine(16.5, 13.84, 16.5, 54.16);
+            drawLine(0, 54.16, 16.5, 54.16);
+
+            // Área pequeña
+            drawLine(0, 24.84, 5.5, 24.84);
+            drawLine(5.5, 24.84, 5.5, 43.16);
+            drawLine(0, 43.16, 5.5, 43.16);
+
+            // Arco del área izquierda
+            const penSpotLeft = toCanvas(11, 34);
+            ctx.beginPath();
+            ctx.arc(penSpotLeft.cx, penSpotLeft.cy, 9.15 * SCALE, -0.927, 0.927);
+            ctx.stroke();
+
+            // --- LADO DERECHO ---
+            // Área grande
+            drawLine(105, 13.84, 88.5, 13.84);
+            drawLine(88.5, 13.84, 88.5, 54.16);
+            drawLine(105, 54.16, 88.5, 54.16);
+
+            // Área pequeña
+            drawLine(105, 24.84, 99.5, 24.84);
+            drawLine(99.5, 24.84, 99.5, 43.16);
+            drawLine(105, 43.16, 99.5, 43.16);
+
+            // Arco del área derecha (Corregido)
+            const penSpotRight = toCanvas(94, 34);
+            ctx.beginPath();
+            ctx.arc(penSpotRight.cx, penSpotRight.cy, 9.15 * SCALE, Math.PI - 0.927, Math.PI + 0.927);
+            ctx.stroke();
+        }
+
+        const points = [
+            { id: 1, x: 0, y: 0 },
+            { id: 2, x: 52.5, y: 0 },
+            { id: 3, x: 105, y: 0 },
+            { id: 4, x: 105, y: 68 },
+            { id: 5, x: 52.5, y: 68 },
+            { id: 6, x: 0, y: 68 },
+            { id: 7, x: 52.5, y: 34 },
+            { id: 8, x: 0, y: 13.84 },
+            { id: 9, x: 16.5, y: 13.84 },
+            { id: 10, x: 16.5, y: 54.16 },
+            { id: 11, x: 0, y: 54.16 },
+            { id: 12, x: 0, y: 24.84 },
+            { id: 13, x: 5.5, y: 24.84 },
+            { id: 14, x: 5.5, y: 43.16 },
+            { id: 15, x: 0, y: 43.16 },
+            { id: 16, x: 11, y: 34 },
+            { id: 17, x: 16.5, y: 26.69 },
+            { id: 18, x: 16.5, y: 41.31 },
+            { id: 19, x: 105, y: 13.84 },
+            { id: 20, x: 88.5, y: 13.84 },
+            { id: 21, x: 88.5, y: 54.16 },
+            { id: 22, x: 105, y: 54.16 },
+            { id: 23, x: 105, y: 24.84 },
+            { id: 24, x: 99.5, y: 24.84 },
+            { id: 25, x: 99.5, y: 43.16 },
+            { id: 26, x: 105, y: 43.16 },
+            { id: 27, x: 94, y: 34 },
+            { id: 28, x: 88.5, y: 26.69 },
+            { id: 29, x: 88.5, y: 41.31 }
+        ];
+
+        function drawPoints() {
+            const legend = document.getElementById('legend');
+
+            points.forEach(p => {
+                const pos = toCanvas(p.x, p.y);
+
+                ctx.fillStyle = '#f44336';
+                ctx.beginPath();
+                ctx.arc(pos.cx, pos.cy, 5, 0, Math.PI * 2);
+                ctx.fill();
+
+                ctx.fillStyle = '#000000';
+                ctx.font = 'bold 12px sans-serif';
+                let textOffsetX = 8;
+                let textOffsetY = 4;
+                if (p.x > 95) textOffsetX = -20;
+                if (p.y > 60) textOffsetY = 15;
+                if (p.y < 5) textOffsetY = -8;
+
+                ctx.fillText(p.id, pos.cx + textOffsetX, pos.cy + textOffsetY);
+
+                const li = document.createElement('li');
+                li.innerHTML = `<span class="point-number">${p.id}</span> 
+                                <span>(X: ${p.x}, Y: ${p.y})</span>`;
+                legend.appendChild(li);
+            });
+        }
+
+        drawPitch();
+        drawPoints();
+    </script>
+</body>
+
+</html>
