@@ -17,7 +17,7 @@ config = {
 
 
 async def start_broker():
-    # amqtt usa la misma estructura que hbmqtt pero corregida
+    
     broker = Broker(config)
     try:
         await broker.start()
