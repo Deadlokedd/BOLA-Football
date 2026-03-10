@@ -1,13 +1,15 @@
+import asyncio
+import os
+from concurrent.futures import ThreadPoolExecutor
+
+import cv2
+import uvicorn
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import Response
 from pydantic import BaseModel
-import cv2
-import os
-import uvicorn
-from concurrent.futures import ThreadPoolExecutor
-import asyncio
 
 app = FastAPI()
+
 
 # -----------------------------
 # MODELO DE PETICIÓN
@@ -16,6 +18,7 @@ class VideoRequest(BaseModel):
     video_path: str
     time_seconds: float
     format: str = "jpeg"
+
 
 # -----------------------------
 # THREAD POOL
@@ -72,6 +75,8 @@ def extract_frame_blocking(video_path: str, time_seconds: float, fmt: str):
         print("ERROR: NO SE PUDO LEER FRAME")
         raise HTTPException(status_code=400, detail="No se pudo extraer el frame")
 
+    ## TODO: Procesado
+
     # codificar imagen
     if fmt.lower() == "png":
         _, buffer = cv2.imencode(".png", frame)
@@ -98,7 +103,7 @@ async def extract_frame(request: VideoRequest):
         extract_frame_blocking,
         request.video_path,
         request.time_seconds,
-        request.format
+        request.format,
     )
 
     return Response(content=buffer, media_type=media_type)
