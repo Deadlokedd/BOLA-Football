@@ -1,10 +1,12 @@
-import reflex as rx
-import os
 import asyncio
-import httpx
 import base64
-from watchdog.observers import Observer
+import os
+
+import httpx
+import paho.mqtt.publish as publish
+import reflex as rx
 from watchdog.events import FileSystemEventHandler
+from watchdog.observers import Observer
 
 
 class VideoHandler(FileSystemEventHandler):
@@ -20,7 +22,6 @@ class VideoHandler(FileSystemEventHandler):
 
 
 class VideoState(rx.State):
-
     biblioteca: dict[str, list[str]] = {}
     video_actual: str = ""
     frame_actual: str = ""
@@ -32,11 +33,9 @@ class VideoState(rx.State):
 
         if os.path.exists(base_path):
             for carpeta in sorted(os.listdir(base_path)):
-
                 ruta_carpeta = os.path.join(base_path, carpeta)
 
                 if os.path.isdir(ruta_carpeta):
-
                     videos = [
                         f"videos/{carpeta}/{f}"
                         for f in os.listdir(ruta_carpeta)
@@ -48,7 +47,6 @@ class VideoState(rx.State):
 
         async with self:
             self.biblioteca = nuevo_diccionario
-
 
     @rx.event(background=True)
     async def setup_watchdog(self):
@@ -72,12 +70,10 @@ class VideoState(rx.State):
             observer.stop()
             observer.join()
 
-
     def seleccionar_video(self, ruta: str):
 
         self.video_actual = ruta
         self.frame_actual = ""
-
 
     async def capturar_frame(self, tiempo: float):
 
@@ -89,30 +85,31 @@ class VideoState(rx.State):
             print("ERROR: no hay video seleccionado")
             return
 
-        ruta_video = os.path.abspath(
-            os.path.join("assets", self.video_actual)
-        )
+        ruta_video = os.path.abspath(os.path.join("assets", self.video_actual))
 
         print("RUTA VIDEO ENVIADA A TIMECUTTER:", ruta_video)
 
-        payload = {
-            "video_path": ruta_video,
-            "time_seconds": tiempo,
-            "format": "jpeg"
-        }
+        payload = {"video_path": ruta_video, "time_seconds": tiempo, "format": "jpeg"}
 
         async with httpx.AsyncClient() as client:
-
-            r = await client.post(
-                "http://localhost:8001/extract-frame",
-                json=payload
-            )
+            r = await client.post("http://localhost:8001/extract-frame", json=payload)
 
             print("RESPUESTA TIMECUTTER:", r.status_code)
 
             if r.status_code == 200:
-
                 imagen = base64.b64encode(r.content).decode()
 
                 async with self:
                     self.frame_actual = f"data:image/jpeg;base64,{imagen}"
+
+    def iniciar_grabacion(self):
+        try:
+            publish.single(
+                topic="raspi/grabacion",
+                payload="grabar",
+                hostname="localhost",
+                port=1883,
+            )
+            print("Mensaje MQTT 'grabar' enviado a raspi/grabacion")
+        except Exception as e:
+            print(f"Error enviando mensaje MQTT: {e}")
