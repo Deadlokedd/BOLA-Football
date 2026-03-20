@@ -1,9 +1,11 @@
 import asyncio
 import base64
+import json
 import os
 
 import httpx
 import paho.mqtt.publish as publish
+import aiomqtt
 import reflex as rx
 from watchdog.events import FileSystemEventHandler
 from watchdog.observers import Observer
@@ -27,7 +29,6 @@ class VideoState(rx.State):
     frame_actual: str = ""
 
     async def actualizar_biblioteca(self):
-
         base_path = "assets/videos"
         nuevo_diccionario = {}
 
@@ -50,7 +51,6 @@ class VideoState(rx.State):
 
     @rx.event(background=True)
     async def setup_watchdog(self):
-
         await self.actualizar_biblioteca()
 
         loop = asyncio.get_running_loop()
@@ -71,12 +71,10 @@ class VideoState(rx.State):
             observer.join()
 
     def seleccionar_video(self, ruta: str):
-
         self.video_actual = ruta
         self.frame_actual = ""
 
     async def capturar_frame(self, tiempo: float):
-
         print("\n----- EVENTO DESDE WEB -----")
         print("TIEMPO RECIBIDO DESDE VIDEO:", tiempo)
         print("VIDEO ACTUAL:", self.video_actual)
@@ -86,7 +84,6 @@ class VideoState(rx.State):
             return
 
         ruta_video = os.path.abspath(os.path.join("assets", self.video_actual))
-
         print("RUTA VIDEO ENVIADA A TIMECUTTER:", ruta_video)
 
         payload = {"video_path": ruta_video, "time_seconds": tiempo, "format": "jpeg"}
@@ -98,7 +95,6 @@ class VideoState(rx.State):
 
             if r.status_code == 200:
                 imagen = base64.b64encode(r.content).decode()
-
                 async with self:
                     self.frame_actual = f"data:image/jpeg;base64,{imagen}"
 
@@ -113,3 +109,32 @@ class VideoState(rx.State):
             print("Mensaje MQTT 'grabar' enviado a raspi/grabacion")
         except Exception as e:
             print(f"Error enviando mensaje MQTT: {e}")
+
+
+# --- NUEVO ESTADO PARA LA GRÁFICA EN TIEMPO REAL ---
+class GraficaState(rx.State):
+    datos: list[dict[str, str | float]] = []
+
+    @rx.background
+    async def escuchar_mqtt(self):
+        """Se conecta a Mosquitto y mantiene el buffer circular de 60 elementos."""
+        try:
+            async with aiomqtt.Client("localhost") as client:
+                await client.subscribe("raspi/datos_grafica")
+                print("Conectado y escuchando datos de gráfica en raspi/datos_grafica")
+                
+                async for message in client.messages:
+                    payload = message.payload.decode()
+                    try:
+                        nuevo_dato = json.loads(payload)
+                        
+                        async with self:
+                            self.datos.append(nuevo_dato)
+                            # BUFFER CIRCULAR: Mantenemos solo los últimos 60 elementos
+                            if len(self.datos) > 60:
+                                self.datos = self.datos[-60:]
+                                
+                    except json.JSONDecodeError:
+                        print(f"JSON inválido recibido: {payload}")
+        except Exception as e:
+            print(f"Error de conexión MQTT para la gráfica: {e}")
