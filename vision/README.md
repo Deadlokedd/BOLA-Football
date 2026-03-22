@@ -1,8 +1,8 @@
 # Vision
 
 <p align="center">
-  <img src="https://github.com/user-attachments/assets/05b06217-6995-4ee5-878f-7d57e270c40c" width="45%" alt="Resultado 1">
-  <img src="https://github.com/user-attachments/assets/5dd0208d-fe0a-41ea-8b2e-130e2184521c" width="45%" alt="Resultado 2">
+  <img src="https://github.com/user-attachments/assets/ebd7a6ee-3608-4bd0-940b-ca758057dbbb" width="45%" alt="Resultado 1">
+  <img src="https://github.com/user-attachments/assets/1f5f3c80-2391-422f-b603-599df3baf611" width="45%" alt="Resultado 2">
 </p>
 
 ## Estructura
