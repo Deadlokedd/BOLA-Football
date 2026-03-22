@@ -168,6 +168,7 @@ class VideoState(rx.State):
                 async with self:
                     self.frame_actual = f"data:image/jpeg;base64,{imagen}"
 
+    @rx.event
     def iniciar_grabacion(self):
         try:
             publish.single(
