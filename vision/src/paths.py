@@ -10,10 +10,9 @@ _PROJECT_ROOT = _VISION_DIR.parent
 # Input
 IMAGES_DIR = _PROJECT_ROOT / "data" / "raw" / "images"
 VIDEOS_DIR = _PROJECT_ROOT / "data" / "raw" / "videos"
+JSON_DIR = _PROJECT_ROOT / "data" / "json"
 
 # Output
 RESULTS_DIR = _PROJECT_ROOT / "data" / "results"
-FULL_FRAME_POSE_OUT = RESULTS_DIR / "full_frame_pose"
-HOMOGRAPHY_OUT = RESULTS_DIR / "homography"
-PROJECTION_OUT = RESULTS_DIR / "projection"
-VISUALIZATION_OUT = RESULTS_DIR / "visualization"
+VISUALIZATION_OUT = RESULTS_DIR / "images"
+JSON_OUT = RESULTS_DIR / "json"

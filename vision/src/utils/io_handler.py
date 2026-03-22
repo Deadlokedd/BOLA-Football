@@ -3,6 +3,7 @@
 import json
 import cv2
 import shutil
+import numpy as np
 
 
 def clean_dirs(*dirs):
@@ -26,22 +27,25 @@ def save_json(data, path, filename):
         json.dump(data, f, indent=2, ensure_ascii=False)
 
 
-def serialize_results(results):
-    """Convert numpy arrays to lists for JSON serialization."""
-    import numpy as np
-    
-    out = []
-    for r in results:
-        entry = {}
-        for key, val in r.items():
-            if isinstance(val, np.ndarray):
-                entry[key] = val.tolist()
-            elif isinstance(val, dict):
-                entry[key] = {
-                    k: v.tolist() if isinstance(v, np.ndarray) else v
-                    for k, v in val.items()
-                }
-            else:
-                entry[key] = val
-        out.append(entry)
-    return out
+def load_json(path):
+    """Load a JSON file from disk."""
+    with open(path, "r", encoding="utf-8") as f:
+        return json.load(f)
+
+
+def serialize_results(results: list[dict]) -> list[dict]:
+    """Convierte arrays numpy a tipos Python nativos para serialización JSON."""
+    def convert(obj):
+        if isinstance(obj, np.ndarray):
+            return obj.tolist()
+        if isinstance(obj, (np.float32, np.float64)):
+            return float(obj)
+        if isinstance(obj, (np.int32, np.int64)):
+            return int(obj)
+        if isinstance(obj, dict):
+            return {k: convert(v) for k, v in obj.items()}
+        if isinstance(obj, (list, tuple)):
+            return [convert(v) for v in obj]
+        return obj
+
+    return [convert(r) for r in results]

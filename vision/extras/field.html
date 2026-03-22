@@ -9,9 +9,7 @@
         body {
             font-family: system-ui, -apple-system, sans-serif;
             background-color: #ffffff;
-            /* Fondo blanco */
             color: #000000;
-            /* Texto negro */
             margin: 0;
             padding: 20px;
             display: flex;
@@ -26,7 +24,6 @@
 
         .header h2 {
             color: #000000;
-            /* Título negro */
             margin-bottom: 5px;
         }
 
@@ -48,7 +45,6 @@
 
         .sidebar {
             background: #f5f5f5;
-            /* Fondo gris muy claro para contraste sutil */
             border: 1px solid #ddd;
             padding: 15px 25px;
             border-radius: 8px;
@@ -65,34 +61,12 @@
             color: #000000;
         }
 
-        ul {
-            list-style-type: none;
-            padding: 0;
+        pre {
             margin: 0;
-            font-size: 15px;
-        }
-
-        li {
-            margin: 8px 0;
-            display: flex;
-            align-items: center;
-            border-bottom: 1px solid #eaeaea;
-            padding-bottom: 5px;
-        }
-
-        .point-number {
-            background-color: #f44336;
-            color: white;
-            font-weight: bold;
-            width: 22px;
-            height: 22px;
-            border-radius: 50%;
-            display: inline-flex;
-            justify-content: center;
-            align-items: center;
-            margin-right: 15px;
-            font-size: 12px;
-            flex-shrink: 0;
+            font-family: 'Courier New', Courier, monospace;
+            font-size: 14px;
+            line-height: 1.6;
+            color: #000;
         }
 
         .sidebar::-webkit-scrollbar {
@@ -125,7 +99,7 @@
 
         <div class="sidebar">
             <h3>Coordenadas</h3>
-            <ul id="legend"></ul>
+            <pre id="legend"></pre>
         </div>
     </div>
 
@@ -202,56 +176,63 @@
             drawLine(99.5, 24.84, 99.5, 43.16);
             drawLine(105, 43.16, 99.5, 43.16);
 
-            // Arco del área derecha (Corregido)
+            // Arco del área derecha
             const penSpotRight = toCanvas(94, 34);
             ctx.beginPath();
             ctx.arc(penSpotRight.cx, penSpotRight.cy, 9.15 * SCALE, Math.PI - 0.927, Math.PI + 0.927);
             ctx.stroke();
         }
 
+        // Puntos reordenados lógicamente (De izquierda a derecha, de abajo hacia arriba)
+        // Se añadieron los puntos 15 y 17 correspondientes a la intersección del círculo central.
         const points = [
             { id: 1, x: 0, y: 0 },
-            { id: 2, x: 52.5, y: 0 },
-            { id: 3, x: 105, y: 0 },
-            { id: 4, x: 105, y: 68 },
-            { id: 5, x: 52.5, y: 68 },
+            { id: 2, x: 0, y: 13.84 },
+            { id: 3, x: 0, y: 24.84 },
+            { id: 4, x: 0, y: 43.16 },
+            { id: 5, x: 0, y: 54.16 },
             { id: 6, x: 0, y: 68 },
-            { id: 7, x: 52.5, y: 34 },
-            { id: 8, x: 0, y: 13.84 },
-            { id: 9, x: 16.5, y: 13.84 },
-            { id: 10, x: 16.5, y: 54.16 },
-            { id: 11, x: 0, y: 54.16 },
-            { id: 12, x: 0, y: 24.84 },
-            { id: 13, x: 5.5, y: 24.84 },
-            { id: 14, x: 5.5, y: 43.16 },
-            { id: 15, x: 0, y: 43.16 },
-            { id: 16, x: 11, y: 34 },
-            { id: 17, x: 16.5, y: 26.69 },
-            { id: 18, x: 16.5, y: 41.31 },
-            { id: 19, x: 105, y: 13.84 },
-            { id: 20, x: 88.5, y: 13.84 },
-            { id: 21, x: 88.5, y: 54.16 },
-            { id: 22, x: 105, y: 54.16 },
-            { id: 23, x: 105, y: 24.84 },
+            { id: 7, x: 5.5, y: 24.84 },
+            { id: 8, x: 5.5, y: 43.16 },
+            { id: 9, x: 11, y: 34 },
+            { id: 10, x: 16.5, y: 13.84 },
+            { id: 11, x: 16.5, y: 26.69 },
+            { id: 12, x: 16.5, y: 41.31 },
+            { id: 13, x: 16.5, y: 54.16 },
+            { id: 14, x: 52.5, y: 0 },
+            { id: 15, x: 52.5, y: 24.85 },
+            { id: 16, x: 52.5, y: 34 },
+            { id: 17, x: 52.5, y: 43.15 },
+            { id: 18, x: 52.5, y: 68 },
+            { id: 19, x: 88.5, y: 13.84 },
+            { id: 20, x: 88.5, y: 26.69 },
+            { id: 21, x: 88.5, y: 41.31 },
+            { id: 22, x: 88.5, y: 54.16 },
+            { id: 23, x: 94, y: 34 },
             { id: 24, x: 99.5, y: 24.84 },
             { id: 25, x: 99.5, y: 43.16 },
-            { id: 26, x: 105, y: 43.16 },
-            { id: 27, x: 94, y: 34 },
-            { id: 28, x: 88.5, y: 26.69 },
-            { id: 29, x: 88.5, y: 41.31 }
+            { id: 26, x: 105, y: 0 },
+            { id: 27, x: 105, y: 13.84 },
+            { id: 28, x: 105, y: 24.84 },
+            { id: 29, x: 105, y: 43.16 },
+            { id: 30, x: 105, y: 54.16 },
+            { id: 31, x: 105, y: 68 }
         ];
 
         function drawPoints() {
             const legend = document.getElementById('legend');
+            let dictHtml = '{\n';
 
-            points.forEach(p => {
+            points.forEach((p, index) => {
                 const pos = toCanvas(p.x, p.y);
 
+                // Dibujar el punto en el mapa
                 ctx.fillStyle = '#f44336';
                 ctx.beginPath();
                 ctx.arc(pos.cx, pos.cy, 5, 0, Math.PI * 2);
                 ctx.fill();
 
+                // Añadir el ID en el mapa
                 ctx.fillStyle = '#000000';
                 ctx.font = 'bold 12px sans-serif';
                 let textOffsetX = 8;
@@ -262,11 +243,16 @@
 
                 ctx.fillText(p.id, pos.cx + textOffsetX, pos.cy + textOffsetY);
 
-                const li = document.createElement('li');
-                li.innerHTML = `<span class="point-number">${p.id}</span> 
-                                <span>(X: ${p.x}, Y: ${p.y})</span>`;
-                legend.appendChild(li);
+                // Construir la estructura del diccionario
+                dictHtml += `  <span style="color: #f44336; font-weight: bold;">${p.id}</span>: (${p.x}, ${p.y})`;
+                if (index < points.length - 1) {
+                    dictHtml += ',';
+                }
+                dictHtml += '\n';
             });
+
+            dictHtml += '}';
+            legend.innerHTML = dictHtml;
         }
 
         drawPitch();

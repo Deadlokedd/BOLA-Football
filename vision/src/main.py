@@ -1,63 +1,80 @@
-"""CLI script to run the offside detection pipeline on a video clip.
-
-Workflow:
-    1. Extract clip from source video (CLIP_START_SEC → CLIP_END_SEC).
-    2. Run 3D pose on the full clip.
-    3. Extract the target frame at TARGET_SEC.
-    4. Run 2D pose + homography + projection + visualization on the target frame.
-"""
-
-import cv2          # temp
-import numpy as np  # temp
+# main.py
+import cv2
+import numpy as np
 import os
-
+import time
 from . import config
-from .paths import VIDEOS_DIR, VISUALIZATION_OUT
+from .paths import VIDEOS_DIR, VISUALIZATION_OUT, JSON_OUT, JSON_DIR
 from .pipeline import Pipeline
-from .homography import calibrate_from_clicks
 from .projection import compute_camera_center
-from .utils import io_handler, video
+from .offside import compute_offside_line
+from .utils import io_handler, video, pitch_pairs
+from .utils.team_classifier import classify_players
+from .homography import calculate_h_matrix
 
 
 def main():
     io_handler.clean_dirs(VISUALIZATION_OUT)
+    os.makedirs(JSON_OUT, exist_ok=True)
+    os.makedirs(VISUALIZATION_OUT, exist_ok=True)
 
     source_video = str(VIDEOS_DIR / config.VIDEO_FILE)
     pipeline = Pipeline()
 
     # ---- Extract clip ----
-    clip_path = video.extract_clip(
-        source_video, config.CLIP_START_SEC, config.CLIP_END_SEC
+    clip_path, frame_idx = video.extract_clip(
+        source_video, config.TARGET_SEC, config.TEMPORAL_WINDOW, config.VIDEO_FPS
+    )
+    frame = video.read_frame_by_index(clip_path, frame_idx)
+
+    # ---- Homography (Load or GUI) ----
+    pairs_path = JSON_DIR / "pitch_pairs.json"
+    if pairs_path.exists():
+        pairs_json = io_handler.load_json(pairs_path)
+        src_pts = np.array([d["img_pt"]   for d in pairs_json], dtype=np.float32)
+        dst_pts = np.array([d["pitch_pt"] for d in pairs_json], dtype=np.float32)
+    else:
+        src_pts, dst_pts, pairs_json = pitch_pairs.pitch_calibration(frame)
+        io_handler.save_json(
+            io_handler.serialize_results(pairs_json), JSON_OUT, "pitch_pairs.json"
+        )
+
+    H = calculate_h_matrix(src_pts, dst_pts)
+    pipeline.H = H
+    pipeline.C = compute_camera_center(
+        src_pts, dst_pts, frame.shape[1], frame.shape[0]
     )
 
-    # ---- 3D pose estimation on full clip ----
-    all_frames_3d = pipeline.pose3d.lift_video(clip_path)
+    # ---- Procesar clip ----
+    frame, results = pipeline.process_clip(clip_path, frame_idx)
 
-    # ---- Extract frame ----
-    frame_offset = config.TARGET_SEC - config.CLIP_START_SEC
-    frame_idx = int(round(frame_offset * config.VIDEO_FPS))
-    frame_img = video.read_frame_at(clip_path, frame_offset)
-    
-    kps_3d_frame = all_frames_3d[frame_idx]
+    # ---- Clasificación manual de jugadores ----
+    team_labels_path = JSON_DIR / "team_labels.json"
+    if team_labels_path.exists():
+        labels = io_handler.load_json(team_labels_path)
+    else:
+        labels = classify_players(frame, results)
+        io_handler.save_json(labels, JSON_OUT, "team_labels.json")
 
-    # ---- Homography and Camera Extrinsics ----
-    # Hardcoded for match3_1
-    src_pts = np.array([(612, 171), (758, 194), (1014, 234), (987, 203), (942, 178), (760, 144), (877, 156), (1025, 173)], dtype=np.float32)
-    dst_pts = np.array(config.HOMOGRAPHY_PITCH_POINTS, dtype=np.float32)
-    H, _ = cv2.findHomography(src_pts, dst_pts)
-    # H, src_pts, dst_pts = calibrate_from_clicks(frame_img)
-    pipeline.H = H    
-    C = compute_camera_center(src_pts, dst_pts, frame_img.shape[1], frame_img.shape[0])
-    pipeline.C = C
+    # ---- Lógica de offside ----
+    offside_data = compute_offside_line(results, labels)
+    if offside_data is None:
+        print("[Offside] No hay suficientes defensores.")
+    else:
+        print(f"[Offside] Línea en X={offside_data['offside_x']:.2f}m")
 
-    # ---- Process target frame ----
-    results = pipeline.process_target_frame(frame_img, kps_3d_frame)
 
-    # ---- Visualization ----
-    annotated_img, birds_eye_img = pipeline.visualize(frame_img, results)
+    # ---- Visualización (base + offside en una sola llamada) ----
+    annotated_img, birds_eye_img = pipeline.visualize(
+        frame,
+        results,
+        offside_data=offside_data,
+        labels=labels,
+    )
+
+    # ---- Guardar outputs ----
     io_handler.save_img(annotated_img, VISUALIZATION_OUT, "annotated_frame.jpg")
     io_handler.save_img(birds_eye_img, VISUALIZATION_OUT, "birds_eye.jpg")
-    io_handler.save_json(io_handler.serialize_results(results), VISUALIZATION_OUT, "results.json")
 
     os.unlink(clip_path)
 
