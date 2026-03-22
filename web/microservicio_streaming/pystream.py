@@ -24,10 +24,10 @@ MQTT_TRIGGER = "grabar"
 def guardar_ultimo_minuto(snapshot_frames, fps, width, height):
     """Guarda el snapshot (copia del buffer) en un MP4."""
     timestamp = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
-    filename  = f"clip_emergencia_{timestamp}.mp4"
-    fourcc    = cv2.VideoWriter_fourcc(*"mp4v")
-    # fourcc = cv2.VideoWriter_fourcc(*"avc1") #<-- Cambia esto por si es el codec o algo
-    out       = cv2.VideoWriter(filename, fourcc, fps, (width, height))
+
+    filename = f"clip_emergencia_{timestamp}.webm"
+    fourcc   = cv2.VideoWriter_fourcc(*"VP80")
+    out      = cv2.VideoWriter(filename, fourcc, fps, (width, height))
 
     for frame in snapshot_frames:
         out.write(frame)
@@ -192,6 +192,6 @@ class RTSPCaptura:
 
 # --- Ejecución ---
 if __name__ == "__main__":
-    url_camara = "rtsp://localhost:8554/raspi2"
+    url_camara = "rtsp://localhost:8554/video"
     captura = RTSPCaptura(url_camara)
     captura.iniciar()
