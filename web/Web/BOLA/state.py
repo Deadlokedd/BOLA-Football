@@ -1,6 +1,7 @@
 import asyncio
 import base64
 import os
+import json
 
 import httpx
 import paho.mqtt.publish as publish
@@ -25,6 +26,71 @@ class VideoState(rx.State):
     biblioteca: dict[str, list[str]] = {}
     video_actual: str = ""
     frame_actual: str = ""
+
+    color_equipo_a: str = ""
+    color_equipo_b: str = ""
+    color_portero_a: str = ""
+    color_portero_b: str = ""
+    color_arbitro: str = ""
+
+
+    # Modal de configuración
+    mostrar_formulario: bool = False
+
+    # Abrir modal
+    @rx.event
+    def abrir_formulario(self):
+        self.mostrar_formulario = True
+
+    # Cerrar modal
+    @rx.event
+    def cerrar_formulario(self):
+        self.mostrar_formulario = False
+
+    # Actualizar colores desde inputs
+    @rx.event
+    def set_color_equipo_a(self, val: str):
+        self.color_equipo_a = val
+
+    @rx.event
+    def set_color_equipo_b(self, val: str):
+        self.color_equipo_b = val
+
+    @rx.event
+    def set_color_portero_a(self, val: str):
+        self.color_portero_a = val
+
+    @rx.event
+    def set_color_portero_b(self, val: str):
+        self.color_portero_b = val
+
+    @rx.event
+    def set_color_arbitro(self, val: str):
+        self.color_arbitro = val
+
+
+    # Guardar configuración
+    @rx.event
+    def guardar_config(self):
+        config = {
+            "color_equipo_a": self.color_equipo_a,
+            "color_equipo_b": self.color_equipo_b,
+            "color_portero_a": self.color_portero_a,
+            "color_portero_b": self.color_portero_b,
+            "color_arbitro": self.color_arbitro,
+        }
+        os.makedirs("./assets/config", exist_ok=True)
+        with open("./assets/config/config.json", "w") as f:
+            json.dump(config, f, indent=4)
+
+        self.cerrar_formulario()
+        print("Configuración guardada en ./assets/config/config.json")
+
+
+    @rx.event
+    def reset_app(self):
+        self.video_actual = ""
+        self.frame_actual = ""
 
     async def actualizar_biblioteca(self):
 
