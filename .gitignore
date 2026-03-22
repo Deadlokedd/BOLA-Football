@@ -216,3 +216,7 @@ __marimo__/
 .web/
 assets/node_modules/
 .next/
+
+
+web/Web/assets/config/
+web/Web/assets/videos/

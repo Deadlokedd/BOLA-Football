@@ -13,10 +13,12 @@ estilos_base = {
 def header():
     return rx.hstack(
         rx.hstack(
-            rx.image(
+             rx.image(
                 src="/logo.png",
                 height="110px",
                 width="auto",
+                cursor="pointer",
+                on_click=VideoState.reset_app,
             ),
             rx.vstack(
                 rx.heading("BOLA", size="6"),
@@ -29,7 +31,6 @@ def header():
             align="center",
         ),
         rx.spacer(),
-        # --- NUEVO BOTÓN DE GRABACIÓN ---
         rx.button(
             "Grabar",
             on_click=VideoState.iniciar_grabacion,
@@ -38,7 +39,7 @@ def header():
             radius="full",
             size="3",
         ),
-        # --------------------------------
+        rx.button("Configuración manual", on_click=VideoState.abrir_formulario, color_scheme="green", variant="solid", radius="full", size="3"),
         rx.text("Biblioteca de vídeos", opacity="0.6"),
         width="100%",
         padding="1.5em",
@@ -48,7 +49,7 @@ def header():
         position="sticky",
         top="0",
         z_index="10",
-        align_items="center",  # Añadido para que el botón y el texto queden alineados
+        align_items="center",
     )
 
 
@@ -117,10 +118,93 @@ def reproductor():
         padding="1em",
     )
 
+def formulario_config():
+    return rx.cond(
+        VideoState.mostrar_formulario,
+        rx.center(
+            rx.vstack(
+                rx.heading("Configuración Manual", size="6", margin_bottom="0.5em"),
+                
+                rx.vstack(
+                    *[
+                        rx.hstack(
+                            rx.text(label, font_size="0.9em", weight="medium"),
+                            rx.input(
+                                type="color",
+                                value=state_var,
+                                on_change=change_handler,
+                                style={
+                                    "width": "35px", 
+                                    "height": "35px", 
+                                    "border": "none", 
+                                    "cursor": "pointer",
+                                    "padding": "0",
+                                    "background": "none"
+                                }
+                            ),
+                            width="100%",
+                            align_items="center",
+                            justify_content="space-between",
+                            padding_y="2px",
+                        )
+                        for label, state_var, change_handler in [
+                            ("Equipo A", VideoState.color_equipo_a, VideoState.set_color_equipo_a),
+                            ("Equipo B", VideoState.color_equipo_b, VideoState.set_color_equipo_b),
+                            ("Portero A", VideoState.color_portero_a, VideoState.set_color_portero_a),
+                            ("Portero B", VideoState.color_portero_b, VideoState.set_color_portero_b),
+                            ("Árbitro", VideoState.color_arbitro, VideoState.set_color_arbitro),
+                        ]
+                    ],
+                    width="100%",
+                    spacing="2",
+                ),
+
+                rx.divider(margin_y="1em"),
+
+                rx.hstack(
+                    rx.button(
+                        "Guardar", 
+                        on_click=VideoState.guardar_config, 
+                        color_scheme="green", 
+                        flex="1"
+                    ),
+                    rx.button(
+                        "Cancelar", 
+                        on_click=VideoState.cerrar_formulario, 
+                        variant="soft", 
+                        color_scheme="red", 
+                        flex="1"
+                    ),
+                    spacing="3",
+                    width="100%",
+                ),
+                
+                spacing="4",
+                padding="1.5em",
+                border_radius="xl",
+                box_shadow="0 10px 25px rgba(0,0,0,0.3)",
+                background=rx.color_mode_cond(
+                    light="white",
+                    dark="#1e1e1e",
+                ),
+                width="350px",
+            ),
+            position="fixed",
+            top="0",
+            left="0",
+            width="100vw",
+            height="100vh",
+            background="rgba(0, 0, 0, 0.4)",
+            backdrop_filter="blur(8px)",
+            z_index="1000",
+        ),
+    )
+
 
 def index() -> rx.Component:
     return rx.vstack(
         header(),
+        formulario_config(),
         rx.center(
             rx.vstack(
                 reproductor(),
