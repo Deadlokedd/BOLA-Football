@@ -3,9 +3,9 @@ import base64
 import json
 import os
 
+import aiomqtt
 import httpx
 import paho.mqtt.publish as publish
-import aiomqtt
 import reflex as rx
 from watchdog.events import FileSystemEventHandler
 from watchdog.observers import Observer
@@ -115,25 +115,25 @@ class VideoState(rx.State):
 class GraficaState(rx.State):
     datos: list[dict[str, str | float]] = []
 
-    @rx.background
+    @rx.event(background=True)
     async def escuchar_mqtt(self):
         """Se conecta a Mosquitto y mantiene el buffer circular de 60 elementos."""
         try:
             async with aiomqtt.Client("localhost") as client:
                 await client.subscribe("raspi/datos_grafica")
                 print("Conectado y escuchando datos de gráfica en raspi/datos_grafica")
-                
+
                 async for message in client.messages:
                     payload = message.payload.decode()
                     try:
                         nuevo_dato = json.loads(payload)
-                        
+
                         async with self:
                             self.datos.append(nuevo_dato)
                             # BUFFER CIRCULAR: Mantenemos solo los últimos 60 elementos
                             if len(self.datos) > 60:
                                 self.datos = self.datos[-60:]
-                                
+
                     except json.JSONDecodeError:
                         print(f"JSON inválido recibido: {payload}")
         except Exception as e:
