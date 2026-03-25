@@ -1,7 +1,7 @@
 import reflex as rx
 
 from .components import fila_categoria
-from .state import VideoState, GraficaState
+from .state import GraficaState, VideoState
 
 estilos_base = {
     "background": "linear-gradient(180deg, #0a0a0a 0%, #121212 100%)",
@@ -41,7 +41,7 @@ def header():
         # Nuevo botón para ir a la gráfica
         rx.link(
             rx.button(
-                "Ver Gráfica 📈",
+                "Ver Gráfica",
                 color_scheme="grass",
                 variant="soft",
                 radius="full",
@@ -153,6 +153,7 @@ def index() -> rx.Component:
         spacing="0",
     )
 
+
 # --- NUEVA VISTA PARA SMARTWATCH / SMARTPHONE ---
 def vista_grafica() -> rx.Component:
     return rx.center(
@@ -163,31 +164,30 @@ def vista_grafica() -> rx.Component:
                 rx.spacer(),
                 # Botón de retorno al inicio
                 rx.link(
-                    rx.button("Volver 🏠", color_scheme="gray", variant="soft", size="2"),
+                    rx.button("Volver ", color_scheme="gray", variant="soft", size="2"),
                     href="/",
                 ),
                 width="100%",
                 align_items="center",
-                padding_bottom="1em"
+                padding_bottom="1em",
             ),
             # Gráfica
             rx.recharts.line_chart(
                 rx.recharts.line(
-                    data_key="valor", 
-                    stroke="#3B6840", 
+                    data_key="valor",
+                    stroke="#3B6840",
                     stroke_width=3,
                     type_="monotone",
-                    is_animation_active=False # Necesario para que la ventana móvil fluya
+                    is_animation_active=False,  # Necesario para que la ventana móvil fluya
                 ),
-                rx.recharts.x_axis(data_key="tiempo", stroke="#666"), 
+                rx.recharts.x_axis(data_key="tiempo", stroke="#666"),
                 rx.recharts.y_axis(domain=["auto", "auto"], stroke="#666"),
-                
                 data=GraficaState.datos,
                 width="100%",
-                height=250, # Altura adaptada a pantallas pequeñas
+                height=250,  # Altura adaptada a pantallas pequeñas
             ),
             width="100%",
-            max_width="800px", # Limita el ancho por si lo abren en PC
+            max_width="800px",  # Limita el ancho por si lo abren en PC
         ),
         width="100vw",
         height="100vh",
