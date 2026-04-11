@@ -173,23 +173,38 @@ class VideoState(rx.State):
 
 # --- NUEVO ESTADO PARA LA GRÁFICA EN TIEMPO REAL ---
 class GraficaState(rx.State):
-    datos: list[dict[str, str | float]] = []
+    datos: list[dict[str, float | int]] = []
 
     @rx.event(background=True)
     async def escuchar_mqtt(self):
         """Se conecta a Mosquitto y mantiene el buffer circular de 60 elementos."""
         try:
             async with aiomqtt.Client("localhost") as client:
-                await client.subscribe("raspi/datos_grafica")
-                print("Conectado y escuchando datos de gráfica en raspi/datos_grafica")
+                await client.subscribe("graph/data")
+                print("Conectado y escuchando datos de gráfica en graph/data")
 
                 async for message in client.messages:
                     payload = message.payload.decode()
                     try:
                         nuevo_dato = json.loads(payload)
+                        if not isinstance(nuevo_dato, dict):
+                            print(f"Payload inválido recibido: {payload}")
+                            continue
+
+                        tiempo = nuevo_dato.get("time")
+                        valor = nuevo_dato.get("value")
+
+                        if tiempo is None or valor is None:
+                            print(f"Faltan claves 'time' o 'value' en: {payload}")
+                            continue
+
+                        dato_normalizado = {
+                            "time": tiempo,
+                            "value": valor,
+                        }
 
                         async with self:
-                            self.datos.append(nuevo_dato)
+                            self.datos.append(dato_normalizado)
                             # BUFFER CIRCULAR: Mantenemos solo los últimos 60 elementos
                             if len(self.datos) > 60:
                                 self.datos = self.datos[-60:]

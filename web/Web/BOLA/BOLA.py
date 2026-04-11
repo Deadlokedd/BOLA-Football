@@ -267,13 +267,13 @@ def vista_grafica() -> rx.Component:
             ),
             rx.recharts.line_chart(
                 rx.recharts.line(
-                    data_key="valor",
+                    data_key="value",
                     stroke="#3B6840",
                     stroke_width=3,
                     type_="monotone",
                     is_animation_active=False,
                 ),
-                rx.recharts.x_axis(data_key="tiempo", stroke="#666"),
+                rx.recharts.x_axis(data_key="time", stroke="#666"),
                 rx.recharts.y_axis(domain=["auto", "auto"], stroke="#666"),
                 data=GraficaState.datos,
                 width="100%",
