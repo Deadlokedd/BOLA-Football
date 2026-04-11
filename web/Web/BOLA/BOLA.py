@@ -1,7 +1,7 @@
 import reflex as rx
 
 from .components import fila_categoria
-from .state import VideoState
+from .state import GraficaState, VideoState
 
 estilos_base = {
     "background": "linear-gradient(180deg, #0a0a0a 0%, #121212 100%)",
@@ -18,7 +18,7 @@ def header():
                 height="110px",
                 width="auto",
                 cursor="pointer",
-                on_click=VideoState.reset_app,
+                on_click=VideoState.reset_app,  # Mantenido de BOLA.py
             ),
             rx.vstack(
                 rx.heading("BOLA", size="6"),
@@ -31,6 +31,7 @@ def header():
             align="center",
         ),
         rx.spacer(),
+        # Botones combinados
         rx.button(
             "Grabar",
             on_click=VideoState.iniciar_grabacion,
@@ -39,7 +40,24 @@ def header():
             radius="full",
             size="3",
         ),
-        rx.button("Configuración manual", on_click=VideoState.abrir_formulario, color_scheme="green", variant="solid", radius="full", size="3"),
+        rx.button(
+            "Configuración manual", 
+            on_click=VideoState.abrir_formulario, 
+            color_scheme="green", 
+            variant="solid", 
+            radius="full", 
+            size="3"
+        ),
+        rx.link(
+            rx.button(
+                "Ver Gráfica",
+                color_scheme="grass",
+                variant="soft",
+                radius="full",
+                size="3",
+            ),
+            href="/grafica",
+        ),
         rx.text("Biblioteca de vídeos", opacity="0.6"),
         width="100%",
         padding="1.5em",
@@ -119,6 +137,7 @@ def reproductor():
     )
 
 def formulario_config():
+    # Recuperado de BOLA.py
     return rx.cond(
         VideoState.mostrar_formulario,
         rx.center(
@@ -204,7 +223,7 @@ def formulario_config():
 def index() -> rx.Component:
     return rx.vstack(
         header(),
-        formulario_config(),
+        formulario_config(), # Incluido el formulario
         rx.center(
             rx.vstack(
                 reproductor(),
@@ -231,6 +250,45 @@ def index() -> rx.Component:
     )
 
 
+# --- NUEVA VISTA PARA SMARTWATCH / SMARTPHONE --- (De BOLA2.py)
+def vista_grafica() -> rx.Component:
+    return rx.center(
+        rx.vstack(
+            rx.hstack(
+                rx.heading("En vivo", size="4", color="#3B6840"),
+                rx.spacer(),
+                rx.link(
+                    rx.button("Volver ", color_scheme="gray", variant="soft", size="2"),
+                    href="/",
+                ),
+                width="100%",
+                align_items="center",
+                padding_bottom="1em",
+            ),
+            rx.recharts.line_chart(
+                rx.recharts.line(
+                    data_key="valor",
+                    stroke="#3B6840",
+                    stroke_width=3,
+                    type_="monotone",
+                    is_animation_active=False,
+                ),
+                rx.recharts.x_axis(data_key="tiempo", stroke="#666"),
+                rx.recharts.y_axis(domain=["auto", "auto"], stroke="#666"),
+                data=GraficaState.datos,
+                width="100%",
+                height=250,
+            ),
+            width="100%",
+            max_width="800px",
+        ),
+        width="100vw",
+        height="100vh",
+        background="#0a0a0a",
+        padding="1.5em",
+    )
+
+
 app = rx.App(
     style=estilos_base,
     theme=rx.theme(
@@ -240,4 +298,6 @@ app = rx.App(
     ),
 )
 
+# Registramos las páginas
 app.add_page(index, on_load=VideoState.setup_watchdog)
+app.add_page(vista_grafica, route="/grafica", on_load=GraficaState.escuchar_mqtt)
