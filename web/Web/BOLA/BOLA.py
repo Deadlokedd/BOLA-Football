@@ -41,6 +41,14 @@ def header():
             size="3",
         ),
         rx.button(
+            "Imagen YouTube 5s",
+            on_click=VideoState.mostrar_imagen_youtube,
+            color_scheme="amber",
+            variant="solid",
+            radius="full",
+            size="3",
+        ),
+        rx.button(
             "Configuración manual", 
             on_click=VideoState.abrir_formulario, 
             color_scheme="green", 

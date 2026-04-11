@@ -170,6 +170,19 @@ class VideoState(rx.State):
         except Exception as e:
             print(f"Error enviando mensaje MQTT: {e}")
 
+    @rx.event
+    async def mostrar_imagen_youtube(self):
+        try:
+            async with httpx.AsyncClient(timeout=5.0) as client:
+                response = await client.post(
+                    os.getenv("YOUTUBE_CONTROL_URL", "http://localhost:8003/interrupt"),
+                    json={"seconds": 5},
+                )
+                response.raise_for_status()
+                print("Imagen estática enviada al microservicio de YouTube")
+        except Exception as e:
+            print(f"Error activando imagen estática en YouTube: {e}")
+
 
 # --- NUEVO ESTADO PARA LA GRÁFICA EN TIEMPO REAL ---
 class GraficaState(rx.State):
