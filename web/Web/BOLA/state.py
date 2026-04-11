@@ -1,8 +1,9 @@
 import asyncio
 import base64
-import os
 import json
+import os
 
+import aiomqtt
 import httpx
 import paho.mqtt.publish as publish
 import reflex as rx
@@ -27,27 +28,23 @@ class VideoState(rx.State):
     video_actual: str = ""
     frame_actual: str = ""
 
+    # --- Variables del formulario de configuración ---
     color_equipo_a: str = ""
     color_equipo_b: str = ""
     color_portero_a: str = ""
     color_portero_b: str = ""
     color_arbitro: str = ""
-
-
-    # Modal de configuración
     mostrar_formulario: bool = False
 
-    # Abrir modal
+    # --- Eventos del formulario ---
     @rx.event
     def abrir_formulario(self):
         self.mostrar_formulario = True
 
-    # Cerrar modal
     @rx.event
     def cerrar_formulario(self):
         self.mostrar_formulario = False
 
-    # Actualizar colores desde inputs
     @rx.event
     def set_color_equipo_a(self, val: str):
         self.color_equipo_a = val
@@ -68,8 +65,6 @@ class VideoState(rx.State):
     def set_color_arbitro(self, val: str):
         self.color_arbitro = val
 
-
-    # Guardar configuración
     @rx.event
     def guardar_config(self):
         config = {
@@ -86,14 +81,13 @@ class VideoState(rx.State):
         self.cerrar_formulario()
         print("Configuración guardada en ./assets/config/config.json")
 
-
     @rx.event
     def reset_app(self):
         self.video_actual = ""
         self.frame_actual = ""
 
+    # --- Lógica de la biblioteca de vídeos ---
     async def actualizar_biblioteca(self):
-
         base_path = "assets/videos"
         nuevo_diccionario = {}
 
@@ -116,7 +110,6 @@ class VideoState(rx.State):
 
     @rx.event(background=True)
     async def setup_watchdog(self):
-
         await self.actualizar_biblioteca()
 
         loop = asyncio.get_running_loop()
@@ -137,12 +130,10 @@ class VideoState(rx.State):
             observer.join()
 
     def seleccionar_video(self, ruta: str):
-
         self.video_actual = ruta
         self.frame_actual = ""
 
     async def capturar_frame(self, tiempo: float):
-
         print("\n----- EVENTO DESDE WEB -----")
         print("TIEMPO RECIBIDO DESDE VIDEO:", tiempo)
         print("VIDEO ACTUAL:", self.video_actual)
@@ -152,7 +143,6 @@ class VideoState(rx.State):
             return
 
         ruta_video = os.path.abspath(os.path.join("assets", self.video_actual))
-
         print("RUTA VIDEO ENVIADA A TIMECUTTER:", ruta_video)
 
         payload = {"video_path": ruta_video, "time_seconds": tiempo, "format": "jpeg"}
@@ -164,7 +154,6 @@ class VideoState(rx.State):
 
             if r.status_code == 200:
                 imagen = base64.b64encode(r.content).decode()
-
                 async with self:
                     self.frame_actual = f"data:image/jpeg;base64,{imagen}"
 
@@ -180,3 +169,32 @@ class VideoState(rx.State):
             print("Mensaje MQTT 'grabar' enviado a raspi/grabacion")
         except Exception as e:
             print(f"Error enviando mensaje MQTT: {e}")
+
+
+# --- NUEVO ESTADO PARA LA GRÁFICA EN TIEMPO REAL ---
+class GraficaState(rx.State):
+    datos: list[dict[str, str | float]] = []
+
+    @rx.event(background=True)
+    async def escuchar_mqtt(self):
+        """Se conecta a Mosquitto y mantiene el buffer circular de 60 elementos."""
+        try:
+            async with aiomqtt.Client("localhost") as client:
+                await client.subscribe("raspi/datos_grafica")
+                print("Conectado y escuchando datos de gráfica en raspi/datos_grafica")
+
+                async for message in client.messages:
+                    payload = message.payload.decode()
+                    try:
+                        nuevo_dato = json.loads(payload)
+
+                        async with self:
+                            self.datos.append(nuevo_dato)
+                            # BUFFER CIRCULAR: Mantenemos solo los últimos 60 elementos
+                            if len(self.datos) > 60:
+                                self.datos = self.datos[-60:]
+
+                    except json.JSONDecodeError:
+                        print(f"JSON inválido recibido: {payload}")
+        except Exception as e:
+            print(f"Error de conexión MQTT para la gráfica: {e}")
