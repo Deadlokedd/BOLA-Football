@@ -174,6 +174,7 @@ class VideoState(rx.State):
 # --- NUEVO ESTADO PARA LA GRÁFICA EN TIEMPO REAL ---
 class GraficaState(rx.State):
     datos: list[dict[str, float | int]] = []
+    ultimo_valor: str = "--"
 
     @rx.event(background=True)
     async def escuchar_mqtt(self):
@@ -205,6 +206,7 @@ class GraficaState(rx.State):
 
                         async with self:
                             self.datos.append(dato_normalizado)
+                            self.ultimo_valor = str(valor)
                             # BUFFER CIRCULAR: Mantenemos solo los últimos 60 elementos
                             if len(self.datos) > 60:
                                 self.datos = self.datos[-60:]

@@ -265,6 +265,18 @@ def vista_grafica() -> rx.Component:
                 align_items="center",
                 padding_bottom="1em",
             ),
+            rx.vstack(
+                rx.text("Players Offside", size="2", color="#8a8a8a"),
+                rx.heading(
+                    GraficaState.ultimo_valor,
+                    size="9",
+                    color="#f5f5f5",
+                ),
+                width="100%",
+                align="center",
+                spacing="1",
+                padding_bottom="1em",
+            ),
             rx.recharts.line_chart(
                 rx.recharts.line(
                     data_key="value",
