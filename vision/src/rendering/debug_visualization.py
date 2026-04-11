@@ -9,8 +9,20 @@ import cv2
 import numpy as np
 
 from ..domain import settings
-from ..domain.models import OffsideDecision, PlayerProjection
+from ..domain.models import (
+    OffsideDecision,
+    PitchPair,
+    PlayerProjection,
+)
+from ..ui.style import (
+    PALETTE,
+    draw_panel,
+    draw_raster_text,
+    render_theme_for_canvas,
+)
 from .visualization import (
+    _apply_line_overlay,
+    _build_player_occlusion_mask,
     _draw_pitch_lines,
     _in_pitch,
     _label_for_player,
@@ -39,16 +51,28 @@ _COCO_BODY17_EDGES = (
     (0, 6),
 )
 _COLOR_SKIPPED = (140, 140, 140)
-_COLOR_ESTIMATED = (0, 165, 255)
+_COLOR_ESTIMATED = (0, 128, 255)
 _COLOR_PROJECTED = (255, 255, 0)
 _COLOR_FOCUS = (0, 235, 255)
 _COLOR_DASH = (165, 165, 165)
-_COLOR_SKELETON = (163, 73, 164)
+_COLOR_SKELETON = (224, 170, 255)
 _COLOR_ANCHOR = (255, 255, 255)
+_COLOR_HOMOGRAPHY_FIELD = (0, 255, 255)
+_COLOR_HOMOGRAPHY_ERROR = (150, 150, 150)
 _COLOR_OK_TEXT = (100, 100, 100)
 _COLOR_SKIP_TEXT = (0, 0, 200)
 _COLOR_TEXT = (18, 18, 18)
+_COLOR_ATTACKER_DEBUG = (0, 0, 255)
+_COLOR_DEFENDER_DEBUG = (255, 0, 0)
+_COLOR_REFEREE_DEBUG = (255, 255, 255)
+_COLOR_OTHER_DEBUG = (0, 255, 255)
+_COLOR_BADGE_BG = PALETTE.surface
+_COLOR_BADGE_ICON = PALETTE.text
+_ROLE_BADGE_SIZE = 18
+_ROLE_BADGE_GAP = 4
 _CARD_SIZE = (420, 1100)
+_CROP_PANEL_WIDTH = 520
+_CORNER_ARC_RADIUS_M = 1.0
 
 
 def render_projection_debug_artifacts(
@@ -58,20 +82,27 @@ def render_projection_debug_artifacts(
     labels: Sequence[str | None] | None = None,
     offside_decision: OffsideDecision | None = None,
     attack_direction: int = 1,
+    pitch_pairs: Sequence[PitchPair] | None = None,
 ) -> dict[str, np.ndarray]:
     """Render a full set of debug images for pose and projection inspection."""
     effective_attack_direction = (
         offside_decision.attack_direction if offside_decision is not None else attack_direction
     )
     ordered_players = _sort_players_for_debug(players, labels)
+    homography_plane = draw_homography_plane_debug(
+        image,
+        homography,
+        players=players,
+        pitch_pairs=pitch_pairs,
+    )
     artifacts: dict[str, np.ndarray] = {
-        "projection_debug_frame.jpg": draw_projection_debug_frame(
+        "teams_cluster.jpg": draw_projection_debug_frame(
             image,
             ordered_players,
-            homography,
             labels=labels,
         ),
-        "projection_debug_pitch.jpg": draw_projection_debug_pitch(
+        "homography_plane.jpg": homography_plane,
+        "projection_pitch.jpg": draw_projection_debug_pitch(
             ordered_players,
             labels=labels,
         ),
@@ -88,10 +119,10 @@ def render_projection_debug_artifacts(
             attack_direction=effective_attack_direction,
         )
         cards.append(card)
-        artifacts[f"players/player_{player.index:02d}_projection_debug.jpg"] = card
+        artifacts[f"players/player_{player.index:02d}_projection.jpg"] = card
 
     if cards:
-        artifacts["projection_debug_players.jpg"] = _make_card_sheet(
+        artifacts["projection_players.jpg"] = _make_card_sheet(
             cards,
             columns=min(len(cards), 4),
         )
@@ -102,25 +133,20 @@ def render_projection_debug_artifacts(
 def draw_projection_debug_frame(
     image: np.ndarray,
     players: Sequence[PlayerProjection],
-    homography: np.ndarray,
     labels: Sequence[str | None] | None = None,
 ) -> np.ndarray:
-    """Draw only player boxes and compact metadata on the frame."""
+    """Draw detector bboxes and role badges on top of the raw frame."""
     canvas = image.copy()
-
-    _draw_banner(
-        canvas,
-        (18, 18),
-        (
-            f"projection debug | players: {len(players)}",
-            f"threshold: {settings.KEYPOINT_SCORE_THRESHOLD:.2f}",
-        ),
-    )
 
     for player in players:
         label = _label_for_player(labels, player.index)
         color = _debug_player_color(player.index, label)
-        _draw_player_bbox(canvas, player, color, label)
+        _draw_player_bbox(
+            canvas,
+            player,
+            color,
+            label,
+        )
 
     return canvas
 
@@ -222,14 +248,33 @@ def draw_projection_debug_pitch(
                 cv2.LINE_AA,
             )
 
-    _draw_banner(
-        canvas,
-        (18, 18),
-        (
-            "pitch debug",
-            "naranja: estimado | cian: proyectado",
-        ),
+    return canvas
+
+
+def draw_homography_plane_debug(
+    image: np.ndarray,
+    homography: np.ndarray,
+    players: Sequence[PlayerProjection] | None = None,
+    pitch_pairs: Sequence[PitchPair] | None = None,
+) -> np.ndarray:
+    """Visualize official pitch markings plus reprojection guidance."""
+    inverse_homography = np.linalg.inv(homography)
+    canvas = image.copy()
+    field_overlay = np.zeros_like(canvas)
+    pair_overlay = np.zeros_like(canvas)
+    occlusion_mask = _build_player_occlusion_mask(
+        image.shape[:2],
+        players or (),
     )
+
+    _draw_official_pitch_lines_on_image(field_overlay, inverse_homography)
+    reprojection_errors = _draw_pitch_pair_reprojections(
+        pair_overlay,
+        inverse_homography,
+        pitch_pairs,
+    )
+    _apply_line_overlay(canvas, field_overlay, occlusion_mask=occlusion_mask)
+    _apply_line_overlay(canvas, pair_overlay)
     return canvas
 
 
@@ -243,12 +288,17 @@ def draw_player_projection_debug_card(
     """Render a per-player debug card with crop, pose, projection and metrics."""
     inverse_homography = np.linalg.inv(homography)
     color = _debug_player_color(player.index, label)
-    crop, crop_origin = _extract_debug_crop(image, player.bbox)
-    crop_h, crop_w = crop.shape[:2]
-
-    crop_canvas = cv2.resize(crop, (520, _CARD_SIZE[0]), interpolation=cv2.INTER_LINEAR)
-    scale_x = crop_canvas.shape[1] / max(crop_w, 1)
-    scale_y = crop_canvas.shape[0] / max(crop_h, 1)
+    crop, crop_origin = _extract_debug_crop(
+        image,
+        player,
+        inverse_homography,
+        attack_direction=attack_direction,
+    )
+    crop_canvas, (scale_x, scale_y), crop_canvas_origin = _fit_crop_to_canvas(
+        crop,
+        target_width=_CROP_PANEL_WIDTH,
+        target_height=_CARD_SIZE[0],
+    )
 
     _draw_pose_skeleton_on_crop(
         crop_canvas,
@@ -257,7 +307,7 @@ def draw_player_projection_debug_card(
         crop_origin,
         scale_x,
         scale_y,
-        color,
+        crop_canvas_origin,
     )
     _draw_projection_traces_on_crop(
         crop_canvas,
@@ -266,14 +316,14 @@ def draw_player_projection_debug_card(
         crop_origin,
         scale_x,
         scale_y,
+        crop_canvas_origin,
         color,
         attack_direction,
     )
-    _draw_crop_header(crop_canvas, player, label)
+    _draw_crop_header(crop_canvas, player)
 
     side_panel = _draw_player_metrics_panel(
         player,
-        label,
         color,
         attack_direction=attack_direction,
     )
@@ -289,14 +339,161 @@ def _draw_player_bbox(
 ) -> None:
     x0, y0, x1, y1 = _bbox_to_ints(player.bbox)
     cv2.rectangle(canvas, (x0, y0), (x1, y1), color, 2, cv2.LINE_AA)
-    text = f"P{player.index:02d} {player.bbox_score:.2f}"
-    cv2.putText(
+    _draw_role_badge(
         canvas,
-        text,
-        (x0 + 4, max(18, y0 - 8)),
-        cv2.FONT_HERSHEY_SIMPLEX,
-        0.48,
+        (x0, y0, x1, y1),
+        _role_icon_for_label(label),
         color,
+    )
+
+
+def _role_icon_for_label(label: str | None) -> str | None:
+    if label == settings.ATTACKING_TEAM_LABEL:
+        return "attacker"
+    if label == settings.DEFENDING_TEAM_LABEL:
+        return "defender"
+    return None
+
+
+def _draw_role_badge(
+    canvas: np.ndarray,
+    box: tuple[int, int, int, int],
+    role: str | None,
+    accent_color: tuple[int, int, int],
+) -> None:
+    if role is None:
+        return
+
+    x0, y0, x1, y1 = box
+    image_h, image_w = canvas.shape[:2]
+    badge_size = _ROLE_BADGE_SIZE
+    candidates = (
+        (x1 - badge_size, y1 + _ROLE_BADGE_GAP),
+        (x0, y1 + _ROLE_BADGE_GAP),
+    )
+    left = x1 - badge_size
+    top = min(y1 + _ROLE_BADGE_GAP, max(0, image_h - badge_size - 1))
+    for candidate_left, candidate_top in candidates:
+        if (
+            0 <= candidate_left
+            and candidate_left + badge_size <= image_w
+            and 0 <= candidate_top
+            and candidate_top + badge_size <= image_h
+        ):
+            left, top = candidate_left, candidate_top
+            break
+    cv2.rectangle(
+        canvas,
+        (left, top),
+        (left + badge_size, top + badge_size),
+        _COLOR_BADGE_BG,
+        -1,
+    )
+    cv2.rectangle(
+        canvas,
+        (left, top),
+        (left + badge_size, top + badge_size),
+        accent_color,
+        1,
+    )
+    _draw_role_icon(
+        canvas,
+        role,
+        (left + badge_size // 2, top + badge_size // 2),
+        size=10,
+        color=_COLOR_BADGE_ICON,
+        outline=accent_color,
+    )
+
+
+def _draw_role_icon(
+    canvas: np.ndarray,
+    role: str,
+    center: tuple[int, int],
+    *,
+    size: int,
+    color: tuple[int, int, int],
+    outline: tuple[int, int, int],
+) -> None:
+    if role == "attacker":
+        _draw_sword_icon(canvas, center, size=size, color=color, outline=outline)
+        return
+    if role == "defender":
+        _draw_shield_icon(canvas, center, size=size, color=color, outline=outline)
+
+
+def _draw_sword_icon(
+    canvas: np.ndarray,
+    center: tuple[int, int],
+    *,
+    size: int,
+    color: tuple[int, int, int],
+    outline: tuple[int, int, int],
+) -> None:
+    cx, cy = center
+    half = max(3, size // 2)
+    tip = (cx, cy - half)
+    blade_bottom = (cx, cy + max(1, half // 3))
+    guard_y = cy + max(0, half // 8)
+    handle_bottom = (cx, cy + half)
+
+    for stroke_color, thickness in ((outline, 3), (color, 1)):
+        cv2.line(canvas, blade_bottom, tip, stroke_color, thickness, cv2.LINE_AA)
+        cv2.line(
+            canvas,
+            (cx - max(2, half // 2), guard_y),
+            (cx + max(2, half // 2), guard_y),
+            stroke_color,
+            thickness,
+            cv2.LINE_AA,
+        )
+        cv2.line(
+            canvas,
+            (cx, guard_y),
+            handle_bottom,
+            stroke_color,
+            thickness,
+            cv2.LINE_AA,
+        )
+        cv2.circle(canvas, handle_bottom, 1, stroke_color, -1, cv2.LINE_AA)
+
+
+def _draw_shield_icon(
+    canvas: np.ndarray,
+    center: tuple[int, int],
+    *,
+    size: int,
+    color: tuple[int, int, int],
+    outline: tuple[int, int, int],
+) -> None:
+    cx, cy = center
+    half = max(3, size // 2)
+    points = np.array(
+        [
+            (cx, cy - half),
+            (cx + half, cy - max(1, half // 2)),
+            (cx + max(2, half // 2), cy + max(1, half // 3)),
+            (cx, cy + half),
+            (cx - max(2, half // 2), cy + max(1, half // 3)),
+            (cx - half, cy - max(1, half // 2)),
+        ],
+        dtype=np.int32,
+    )
+    cv2.fillConvexPoly(canvas, points, color, cv2.LINE_AA)
+    cv2.polylines(canvas, [points], True, outline, 1, cv2.LINE_AA)
+    cv2.line(
+        canvas,
+        (cx, cy - max(1, half // 2)),
+        (cx, cy + max(1, half // 2)),
+        outline,
+        1,
+        cv2.LINE_AA,
+    )
+    cv2.line(
+        canvas,
+        (cx - max(1, half // 3), cy),
+        (cx + max(1, half // 3), cy),
+        outline,
         1,
         cv2.LINE_AA,
     )
@@ -309,20 +506,21 @@ def _draw_pose_skeleton_on_crop(
     crop_origin: tuple[int, int],
     scale_x: float,
     scale_y: float,
-    color: tuple[int, int, int],
+    crop_canvas_origin: tuple[int, int],
 ) -> None:
     ox, oy = crop_origin
+    cx, cy = crop_canvas_origin
     for start_idx, end_idx in _COCO_BODY17_EDGES:
         if not _body17_edge_is_visible(scores_body17, start_idx, end_idx):
             continue
-        start = _crop_point(keypoints_body17[start_idx], ox, oy, scale_x, scale_y)
-        end = _crop_point(keypoints_body17[end_idx], ox, oy, scale_x, scale_y)
+        start = _crop_point(keypoints_body17[start_idx], ox, oy, scale_x, scale_y, cx, cy)
+        end = _crop_point(keypoints_body17[end_idx], ox, oy, scale_x, scale_y, cx, cy)
         cv2.line(canvas, start, end, _COLOR_SKELETON, 2, cv2.LINE_AA)
 
     for index, point in enumerate(keypoints_body17):
         if scores_body17 is not None and float(scores_body17[index]) < settings.KEYPOINT_SCORE_THRESHOLD:
             continue
-        center = _crop_point(point, ox, oy, scale_x, scale_y)
+        center = _crop_point(point, ox, oy, scale_x, scale_y, cx, cy)
         cv2.circle(canvas, center, 4, _COLOR_SKELETON, -1, cv2.LINE_AA)
 
 
@@ -333,6 +531,7 @@ def _draw_projection_traces_on_crop(
     crop_origin: tuple[int, int],
     scale_x: float,
     scale_y: float,
+    crop_canvas_origin: tuple[int, int],
     color: tuple[int, int, int],
     attack_direction: int,
 ) -> None:
@@ -341,11 +540,12 @@ def _draw_projection_traces_on_crop(
         return
 
     ox, oy = crop_origin
+    cx, cy = crop_canvas_origin
     furthest_name = player.leading_projected_keypoint_name(attack_direction)
     furthest_pitch_xy = player.projected_keypoints[furthest_name]
 
     for keypoint in projection_debug.keypoints.values():
-        start = _crop_point(keypoint.image_point_xy, ox, oy, scale_x, scale_y)
+        start = _crop_point(keypoint.image_point_xy, ox, oy, scale_x, scale_y, cx, cy)
         point_color = _COLOR_ESTIMATED if keypoint.used else _COLOR_SKIPPED
         cv2.circle(canvas, start, 4, point_color, -1, cv2.LINE_AA)
         if not keypoint.used or keypoint.projected_pitch_xy is None:
@@ -354,14 +554,22 @@ def _draw_projection_traces_on_crop(
         end_abs = _pitch_to_image(inverse_homography, keypoint.projected_pitch_xy)
         if end_abs is None:
             continue
-        end = _crop_point(np.array(end_abs, dtype=np.float32), ox, oy, scale_x, scale_y)
+        end = _crop_point(
+            np.array(end_abs, dtype=np.float32),
+            ox,
+            oy,
+            scale_x,
+            scale_y,
+            cx,
+            cy,
+        )
         if not _point_inside_canvas(end, canvas):
             continue
 
         _draw_dashed_line(canvas, start, end, _COLOR_DASH, thickness=1)
         cv2.circle(canvas, end, 5, _COLOR_PROJECTED, -1, cv2.LINE_AA)
 
-    anchor = _crop_point(projection_debug.anchor_pixel_xy, ox, oy, scale_x, scale_y)
+    anchor = _crop_point(projection_debug.anchor_pixel_xy, ox, oy, scale_x, scale_y, cx, cy)
     cv2.circle(canvas, anchor, 8, (0, 0, 0), -1, cv2.LINE_AA)
     cv2.circle(canvas, anchor, 7, _COLOR_ANCHOR, -1, cv2.LINE_AA)
     cv2.circle(canvas, anchor, 7, color, 2, cv2.LINE_AA)
@@ -378,7 +586,15 @@ def _draw_projection_traces_on_crop(
 
     furthest_abs = _pitch_to_image(inverse_homography, furthest_pitch_xy)
     if furthest_abs is not None:
-        furthest = _crop_point(np.array(furthest_abs, dtype=np.float32), ox, oy, scale_x, scale_y)
+        furthest = _crop_point(
+            np.array(furthest_abs, dtype=np.float32),
+            ox,
+            oy,
+            scale_x,
+            scale_y,
+            cx,
+            cy,
+        )
         if _point_inside_canvas(furthest, canvas):
             cv2.circle(canvas, furthest, 8, (0, 0, 0), -1, cv2.LINE_AA)
             cv2.circle(canvas, furthest, 7, (255, 255, 255), -1, cv2.LINE_AA)
@@ -398,29 +614,32 @@ def _draw_projection_traces_on_crop(
 def _draw_crop_header(
     crop_canvas: np.ndarray,
     player: PlayerProjection,
-    label: str | None,
 ) -> None:
-    cv2.rectangle(crop_canvas, (0, 0), (crop_canvas.shape[1], 42), (0, 0, 0), -1)
+    draw_panel(
+        crop_canvas,
+        (0, 0),
+        (crop_canvas.shape[1], 48),
+        fill_color=PALETTE.surface,
+        alpha=0.96,
+        border_color=PALETTE.border,
+    )
     title = f"P{player.index:02d} | bbox {player.bbox_score:.2f}"
-    cv2.putText(
+    draw_raster_text(
         crop_canvas,
         title,
-        (16, 28),
-        cv2.FONT_HERSHEY_SIMPLEX,
-        0.64,
-        (255, 255, 255),
-        1,
-        cv2.LINE_AA,
+        (16, 12),
+        font_px=render_theme_for_canvas(crop_canvas).font_px(18),
+        color=PALETTE.text,
+        weight="bold",
     )
 
 
 def _draw_player_metrics_panel(
     player: PlayerProjection,
-    label: str | None,
     color: tuple[int, int, int],
     attack_direction: int,
 ) -> np.ndarray:
-    panel = np.full((_CARD_SIZE[0], _CARD_SIZE[1] - 520, 3), 255, dtype=np.uint8)
+    panel = np.full((_CARD_SIZE[0], _CARD_SIZE[1] - _CROP_PANEL_WIDTH, 3), 255, dtype=np.uint8)
     projection_debug = player.projection_debug
 
     cv2.putText(
@@ -666,23 +885,492 @@ def _draw_camera_center(
     )
 
 
+def _draw_official_pitch_lines_on_image(
+    canvas: np.ndarray,
+    inverse_homography: np.ndarray,
+) -> None:
+    for start, end in _official_pitch_line_segments():
+        _draw_projected_pitch_polyline(
+            canvas,
+            inverse_homography,
+            _sample_pitch_segment(start, end),
+            _COLOR_HOMOGRAPHY_FIELD,
+            thickness=2,
+        )
+
+    center = (settings.field_center_x(), settings.field_center_y())
+    _draw_projected_pitch_polyline(
+        canvas,
+        inverse_homography,
+        _sample_pitch_arc(center, settings.CENTER_CIRCLE_RADIUS, 0.0, 2.0 * np.pi),
+        _COLOR_HOMOGRAPHY_FIELD,
+        thickness=2,
+    )
+
+    center_y = settings.field_center_y()
+    arc_angle = np.deg2rad(settings.penalty_arc_half_angle_deg())
+    for spot, start_angle, end_angle in (
+        (
+            (settings.PENALTY_SPOT_DISTANCE, center_y),
+            -arc_angle,
+            arc_angle,
+        ),
+        (
+            (settings.FIELD_LENGTH - settings.PENALTY_SPOT_DISTANCE, center_y),
+            np.pi - arc_angle,
+            np.pi + arc_angle,
+        ),
+    ):
+        _draw_projected_pitch_polyline(
+            canvas,
+            inverse_homography,
+            _sample_pitch_arc(
+                spot,
+                settings.CENTER_CIRCLE_RADIUS,
+                start_angle,
+                end_angle,
+                samples=48,
+            ),
+            _COLOR_HOMOGRAPHY_FIELD,
+            thickness=2,
+        )
+        _draw_projected_pitch_marker(canvas, inverse_homography, spot)
+
+    _draw_projected_pitch_marker(canvas, inverse_homography, center)
+
+    for center, start_angle, end_angle in _corner_arc_specs():
+        _draw_projected_pitch_polyline(
+            canvas,
+            inverse_homography,
+            _sample_pitch_arc(
+                center,
+                _CORNER_ARC_RADIUS_M,
+                start_angle,
+                end_angle,
+                samples=16,
+            ),
+            _COLOR_HOMOGRAPHY_FIELD,
+            thickness=1,
+        )
+
+
+def _official_pitch_line_segments(
+) -> tuple[tuple[tuple[float, float], tuple[float, float]], ...]:
+    penalty_y = settings.penalty_area_y0()
+    goal_y = settings.goal_area_y0()
+    center_x = settings.field_center_x()
+    length = settings.FIELD_LENGTH
+    width = settings.FIELD_WIDTH
+
+    left_penalty_x = settings.PENALTY_AREA_LENGTH
+    right_penalty_x = length - settings.PENALTY_AREA_LENGTH
+    left_goal_x = settings.GOAL_AREA_LENGTH
+    right_goal_x = length - settings.GOAL_AREA_LENGTH
+
+    return (
+        ((0.0, 0.0), (length, 0.0)),
+        ((length, 0.0), (length, width)),
+        ((length, width), (0.0, width)),
+        ((0.0, width), (0.0, 0.0)),
+        ((center_x, 0.0), (center_x, width)),
+        ((0.0, penalty_y), (left_penalty_x, penalty_y)),
+        (
+            (left_penalty_x, penalty_y),
+            (left_penalty_x, penalty_y + settings.PENALTY_AREA_WIDTH),
+        ),
+        (
+            (left_penalty_x, penalty_y + settings.PENALTY_AREA_WIDTH),
+            (0.0, penalty_y + settings.PENALTY_AREA_WIDTH),
+        ),
+        ((0.0, goal_y), (left_goal_x, goal_y)),
+        (
+            (left_goal_x, goal_y),
+            (left_goal_x, goal_y + settings.GOAL_AREA_WIDTH),
+        ),
+        (
+            (left_goal_x, goal_y + settings.GOAL_AREA_WIDTH),
+            (0.0, goal_y + settings.GOAL_AREA_WIDTH),
+        ),
+        ((length, penalty_y), (right_penalty_x, penalty_y)),
+        (
+            (right_penalty_x, penalty_y),
+            (right_penalty_x, penalty_y + settings.PENALTY_AREA_WIDTH),
+        ),
+        (
+            (right_penalty_x, penalty_y + settings.PENALTY_AREA_WIDTH),
+            (length, penalty_y + settings.PENALTY_AREA_WIDTH),
+        ),
+        ((length, goal_y), (right_goal_x, goal_y)),
+        (
+            (right_goal_x, goal_y),
+            (right_goal_x, goal_y + settings.GOAL_AREA_WIDTH),
+        ),
+        (
+            (right_goal_x, goal_y + settings.GOAL_AREA_WIDTH),
+            (length, goal_y + settings.GOAL_AREA_WIDTH),
+        ),
+    )
+
+
+def _corner_arc_specs() -> tuple[tuple[tuple[float, float], float, float], ...]:
+    return (
+        ((0.0, 0.0), 0.0, np.pi / 2.0),
+        ((0.0, settings.FIELD_WIDTH), -np.pi / 2.0, 0.0),
+        ((settings.FIELD_LENGTH, 0.0), np.pi / 2.0, np.pi),
+        ((settings.FIELD_LENGTH, settings.FIELD_WIDTH), np.pi, 3.0 * np.pi / 2.0),
+    )
+
+
+def _sample_pitch_segment(
+    start: tuple[float, float],
+    end: tuple[float, float],
+    samples: int = 80,
+) -> list[tuple[float, float]]:
+    xs = np.linspace(start[0], end[0], samples)
+    ys = np.linspace(start[1], end[1], samples)
+    return [(float(x), float(y)) for x, y in zip(xs, ys, strict=False)]
+
+
+def _sample_pitch_arc(
+    center: tuple[float, float],
+    radius: float,
+    start_angle: float,
+    end_angle: float,
+    samples: int = 96,
+) -> list[tuple[float, float]]:
+    angles = np.linspace(start_angle, end_angle, samples)
+    center_x, center_y = center
+    return [
+        (
+            float(center_x + radius * np.cos(angle)),
+            float(center_y + radius * np.sin(angle)),
+        )
+        for angle in angles
+    ]
+
+
+def _draw_projected_pitch_polyline(
+    canvas: np.ndarray,
+    inverse_homography: np.ndarray,
+    pitch_points: Sequence[tuple[float, float]],
+    color: tuple[int, int, int],
+    thickness: int,
+) -> None:
+    run: list[tuple[int, int]] = []
+    previous_projected: np.ndarray | None = None
+    previous_depth: float | None = None
+    for pitch_point in pitch_points:
+        projected, depth = _project_pitch_point_to_image_with_depth(
+            inverse_homography,
+            pitch_point,
+        )
+        if projected is None or depth is None:
+            _draw_projected_point_run(canvas, run, color, thickness)
+            run = []
+            previous_projected = None
+            previous_depth = None
+            continue
+
+        current_projected = np.array(projected, dtype=np.float64)
+        if (
+            previous_projected is not None
+            and previous_depth is not None
+            and not _projected_points_are_continuous(
+                previous_projected,
+                previous_depth,
+                current_projected,
+                depth,
+                canvas.shape[:2],
+            )
+        ):
+            _draw_projected_point_run(canvas, run, color, thickness)
+            run = []
+
+        run.append(
+            (
+                int(round(projected[0])),
+                int(round(projected[1])),
+            )
+        )
+        previous_projected = current_projected
+        previous_depth = float(depth)
+    _draw_projected_point_run(canvas, run, color, thickness)
+
+
+def _draw_projected_point_run(
+    canvas: np.ndarray,
+    points: Sequence[tuple[int, int]],
+    color: tuple[int, int, int],
+    thickness: int,
+) -> None:
+    if len(points) < 2:
+        return
+    for clipped_run in _clip_projected_run_to_viewport(points, canvas.shape[:2]):
+        polyline = np.array(clipped_run, dtype=np.int32).reshape(-1, 1, 2)
+        cv2.polylines(canvas, [polyline], False, color, thickness, cv2.LINE_8)
+
+
+def _draw_projected_pitch_marker(
+    canvas: np.ndarray,
+    inverse_homography: np.ndarray,
+    pitch_point: tuple[float, float],
+) -> None:
+    projected = _project_pitch_point_to_image(inverse_homography, pitch_point)
+    if projected is None:
+        return
+    image_h, image_w = canvas.shape[:2]
+    center = (int(round(projected[0])), int(round(projected[1])))
+    if not (0 <= center[0] < image_w and 0 <= center[1] < image_h):
+        return
+    cv2.circle(canvas, center, 3, _COLOR_HOMOGRAPHY_FIELD, -1, cv2.LINE_AA)
+
+
+def _project_pitch_point_to_image(
+    inverse_homography: np.ndarray,
+    pitch_point: tuple[float, float],
+) -> tuple[float, float] | None:
+    projected, _depth = _project_pitch_point_to_image_with_depth(
+        inverse_homography,
+        pitch_point,
+    )
+    return projected
+
+
+def _project_pitch_point_to_image_with_depth(
+    inverse_homography: np.ndarray,
+    pitch_point: tuple[float, float],
+) -> tuple[tuple[float, float] | None, float | None]:
+    point = np.array([pitch_point[0], pitch_point[1], 1.0], dtype=np.float64)
+    pixel = inverse_homography @ point
+    depth = float(pixel[2])
+    if abs(depth) < 1e-9:
+        return None, None
+
+    pixel = pixel[:2] / pixel[2]
+    if not np.all(np.isfinite(pixel)):
+        return None, None
+    if float(np.max(np.abs(pixel))) > 1_000_000.0:
+        return None, None
+    return (float(pixel[0]), float(pixel[1])), depth
+
+
+def _projected_points_are_continuous(
+    previous_projected: np.ndarray,
+    previous_depth: float,
+    current_projected: np.ndarray,
+    current_depth: float,
+    image_shape: tuple[int, int],
+) -> bool:
+    del previous_projected, current_projected, image_shape
+    if abs(float(previous_depth)) < 1e-9 or abs(float(current_depth)) < 1e-9:
+        return False
+    if float(previous_depth) * float(current_depth) < 0.0:
+        return False
+    return True
+
+
+def _clip_projected_run_to_viewport(
+    points: Sequence[tuple[int, int]],
+    image_shape: tuple[int, int],
+) -> list[list[tuple[int, int]]]:
+    image_h, image_w = image_shape
+    clip_rect = (0, 0, image_w, image_h)
+    clipped_runs: list[list[tuple[int, int]]] = []
+    current_run: list[tuple[int, int]] = []
+
+    for start, end in zip(points, points[1:], strict=False):
+        visible, clipped_start, clipped_end = cv2.clipLine(clip_rect, start, end)
+        if not visible:
+            if len(current_run) >= 2:
+                clipped_runs.append(current_run)
+            current_run = []
+            continue
+
+        if not current_run:
+            current_run = [clipped_start, clipped_end]
+            continue
+
+        if _projected_run_points_touch(current_run[-1], clipped_start):
+            current_run.append(clipped_end)
+            continue
+
+        if len(current_run) >= 2:
+            clipped_runs.append(current_run)
+        current_run = [clipped_start, clipped_end]
+
+    if len(current_run) >= 2:
+        clipped_runs.append(current_run)
+    return clipped_runs
+
+
+def _projected_run_points_touch(
+    first: tuple[int, int],
+    second: tuple[int, int],
+    tolerance_px: float = 1.5,
+) -> bool:
+    return float(np.hypot(first[0] - second[0], first[1] - second[1])) <= tolerance_px
+
+
+def _draw_pitch_pair_reprojections(
+    canvas: np.ndarray,
+    inverse_homography: np.ndarray,
+    pitch_pairs: Sequence[PitchPair] | None,
+) -> list[float]:
+    errors: list[float] = []
+    for pair in pitch_pairs or ():
+        clicked = (
+            int(round(float(pair.image_point[0]))),
+            int(round(float(pair.image_point[1]))),
+        )
+        reprojected = _pitch_to_image(
+            inverse_homography,
+            np.array(pair.pitch_point, dtype=np.float32),
+        )
+        if reprojected is None:
+            continue
+
+        error_px = float(np.hypot(reprojected[0] - clicked[0], reprojected[1] - clicked[1]))
+        errors.append(error_px)
+        cv2.line(canvas, clicked, reprojected, _COLOR_HOMOGRAPHY_ERROR, 1, cv2.LINE_AA)
+    return errors
+
+
 def _extract_debug_crop(
     image: np.ndarray,
-    bbox: np.ndarray,
+    player: PlayerProjection,
+    inverse_homography: np.ndarray,
+    attack_direction: int,
 ) -> tuple[np.ndarray, tuple[int, int]]:
-    x0, y0, x1, y1 = _bbox_to_ints(bbox)
+    image_h, image_w = image.shape[:2]
+    x0, y0, x1, y1 = _bbox_to_ints(player.bbox)
+    xs = [x0, x1]
+    ys = [y0, y1]
+
+    projection_debug = player.projection_debug
+    if projection_debug is not None:
+        xs.append(int(round(float(projection_debug.anchor_pixel_xy[0]))))
+        ys.append(int(round(float(projection_debug.anchor_pixel_xy[1]))))
+        for keypoint in projection_debug.keypoints.values():
+            if keypoint.projected_pitch_xy is None:
+                continue
+            projected_pixel = _pitch_to_image(inverse_homography, keypoint.projected_pitch_xy)
+            if projected_pixel is None:
+                continue
+            xs.append(projected_pixel[0])
+            ys.append(projected_pixel[1])
+
+        furthest_name = player.leading_projected_keypoint_name(attack_direction)
+        furthest_pitch_xy = player.projected_keypoints.get(furthest_name)
+        if furthest_pitch_xy is not None:
+            furthest_pixel = _pitch_to_image(inverse_homography, furthest_pitch_xy)
+            if furthest_pixel is not None:
+                xs.append(furthest_pixel[0])
+                ys.append(furthest_pixel[1])
+
+    content_x0 = min(xs)
+    content_x1 = max(xs)
+    content_y0 = min(ys)
+    content_y1 = max(ys)
+    content_width = max(1, content_x1 - content_x0)
+    content_height = max(1, content_y1 - content_y0)
+
+    pad_x = int(round(content_width * 0.14)) + 14
+    pad_top = int(round(content_height * 0.16)) + 14
+    pad_bottom = int(round(content_height * 0.16)) + 14
+
+    crop_x0 = max(0, content_x0 - pad_x)
+    crop_y0 = max(0, content_y0 - pad_top)
+    crop_x1 = min(image_w, content_x1 + pad_x)
+    crop_y1 = min(image_h, content_y1 + pad_bottom)
+
+    crop_x0, crop_y0, crop_x1, crop_y1 = _expand_crop_to_aspect(
+        crop_x0,
+        crop_y0,
+        crop_x1,
+        crop_y1,
+        image_w=image_w,
+        image_h=image_h,
+        target_aspect=_CROP_PANEL_WIDTH / _CARD_SIZE[0],
+    )
+
+    return image[crop_y0:crop_y1, crop_x0:crop_x1].copy(), (crop_x0, crop_y0)
+
+
+def _fit_crop_to_canvas(
+    crop: np.ndarray,
+    target_width: int,
+    target_height: int,
+) -> tuple[np.ndarray, tuple[float, float], tuple[int, int]]:
+    crop_h, crop_w = crop.shape[:2]
+    if crop_h <= 0 or crop_w <= 0:
+        canvas = np.full((target_height, target_width, 3), 255, dtype=np.uint8)
+        return canvas, (1.0, 1.0), (0, 0)
+
+    scale = min(target_width / crop_w, target_height / crop_h)
+    resized_w = max(1, int(round(crop_w * scale)))
+    resized_h = max(1, int(round(crop_h * scale)))
+    interpolation = cv2.INTER_AREA if scale < 1.0 else cv2.INTER_LINEAR
+    resized = cv2.resize(crop, (resized_w, resized_h), interpolation=interpolation)
+
+    canvas = np.full((target_height, target_width, 3), 255, dtype=np.uint8)
+    offset_x = max(0, (target_width - resized_w) // 2)
+    offset_y = max(0, (target_height - resized_h) // 2)
+    canvas[offset_y : offset_y + resized_h, offset_x : offset_x + resized_w] = resized
+    scale_x = resized_w / max(crop_w, 1)
+    scale_y = resized_h / max(crop_h, 1)
+    return canvas, (scale_x, scale_y), (offset_x, offset_y)
+
+
+def _expand_crop_to_aspect(
+    x0: int,
+    y0: int,
+    x1: int,
+    y1: int,
+    *,
+    image_w: int,
+    image_h: int,
+    target_aspect: float,
+) -> tuple[int, int, int, int]:
     width = max(1, x1 - x0)
     height = max(1, y1 - y0)
+    current_aspect = width / max(height, 1)
 
-    pad_x = int(round(width * 0.12)) + 10
-    pad_top = int(round(height * 0.08)) + 6
-    pad_bottom = int(round(height * 0.35)) + 22
+    if current_aspect < target_aspect:
+        target_width = int(round(height * target_aspect))
+        x0, x1 = _expand_interval_to_length(x0, x1, target_width, image_w)
+    elif current_aspect > target_aspect:
+        target_height = int(round(width / target_aspect))
+        y0, y1 = _expand_interval_to_length(y0, y1, target_height, image_h)
 
-    crop_x0 = max(0, x0 - pad_x)
-    crop_y0 = max(0, y0 - pad_top)
-    crop_x1 = min(image.shape[1], x1 + pad_x)
-    crop_y1 = min(image.shape[0], y1 + pad_bottom)
-    return image[crop_y0:crop_y1, crop_x0:crop_x1].copy(), (crop_x0, crop_y0)
+    return x0, y0, x1, y1
+
+
+def _expand_interval_to_length(
+    start: int,
+    end: int,
+    target_length: int,
+    max_length: int,
+) -> tuple[int, int]:
+    current_length = max(1, end - start)
+    if target_length <= current_length:
+        return max(0, start), min(max_length, end)
+    if target_length >= max_length:
+        return 0, max_length
+
+    center = (start + end) / 2.0
+    new_start = int(round(center - target_length / 2.0))
+    new_end = new_start + target_length
+
+    if new_start < 0:
+        new_end -= new_start
+        new_start = 0
+    if new_end > max_length:
+        new_start -= new_end - max_length
+        new_end = max_length
+
+    new_start = max(0, new_start)
+    new_end = min(max_length, new_end)
+    return new_start, new_end
 
 
 def _bbox_to_ints(bbox: np.ndarray) -> tuple[int, int, int, int]:
@@ -696,35 +1384,13 @@ def _crop_point(
     offset_y: int,
     scale_x: float,
     scale_y: float,
+    canvas_offset_x: int = 0,
+    canvas_offset_y: int = 0,
 ) -> tuple[int, int]:
     return (
-        int(round((float(point_xy[0]) - offset_x) * scale_x)),
-        int(round((float(point_xy[1]) - offset_y) * scale_y)),
+        canvas_offset_x + int(round((float(point_xy[0]) - offset_x) * scale_x)),
+        canvas_offset_y + int(round((float(point_xy[1]) - offset_y) * scale_y)),
     )
-
-
-def _draw_banner(
-    canvas: np.ndarray,
-    origin: tuple[int, int],
-    lines: Sequence[str],
-) -> None:
-    x0, y0 = origin
-    width = max(
-        cv2.getTextSize(line, cv2.FONT_HERSHEY_SIMPLEX, 0.5, 1)[0][0] for line in lines
-    ) + 18
-    height = 12 + len(lines) * 22
-    cv2.rectangle(canvas, (x0, y0), (x0 + width, y0 + height), (0, 0, 0), -1)
-    for index, line in enumerate(lines):
-        cv2.putText(
-            canvas,
-            line,
-            (x0 + 8, y0 + 20 + index * 20),
-            cv2.FONT_HERSHEY_SIMPLEX,
-            0.5,
-            (255, 255, 255),
-            1,
-            cv2.LINE_AA,
-        )
 
 
 def _make_card_sheet(cards: Sequence[np.ndarray], columns: int = 2) -> np.ndarray:
@@ -859,18 +1525,18 @@ def _body17_edge_is_visible(
 
 def _debug_player_color(player_index: int, label: str | None) -> tuple[int, int, int]:
     if label == settings.ATTACKING_TEAM_LABEL:
-        return (0, 0, 255)
+        return _COLOR_ATTACKER_DEBUG
     if label == settings.DEFENDING_TEAM_LABEL:
-        return (255, 0, 0)
+        return _COLOR_DEFENDER_DEBUG
     if label == settings.REFEREE_LABEL:
-        return (255, 255, 255)
+        return _COLOR_REFEREE_DEBUG
     if label == settings.OTHER_LABEL:
-        return (0, 255, 255)
+        return _COLOR_OTHER_DEBUG
     palette = (
-        (0, 0, 255),
-        (255, 0, 0),
-        (255, 255, 255),
-        (0, 255, 255),
+        _COLOR_ATTACKER_DEBUG,
+        _COLOR_DEFENDER_DEBUG,
+        _COLOR_REFEREE_DEBUG,
+        _COLOR_OTHER_DEBUG,
     )
     return palette[player_index % len(palette)]
 
@@ -916,7 +1582,5 @@ def _short_keypoint_name(name: str) -> str:
         "right_knee": "r_kn",
     }
     return aliases.get(name, name[:4])
-
-
 def _point_inside_canvas(point_xy: tuple[int, int], canvas: np.ndarray) -> bool:
     return 0 <= point_xy[0] < canvas.shape[1] and 0 <= point_xy[1] < canvas.shape[0]

@@ -14,6 +14,11 @@ source venv/bin/activate
 python3.10 -m src.main
 ```
 
+Para ejecutar el flujo sin aplicar corrección de lente:
+```bash
+python3.10 -m src.main --nlc
+```
+
 ## Estructura
 - `src/app/`: orquestación y logging
 - `src/domain/`: lógica geométrica y modelos de datos

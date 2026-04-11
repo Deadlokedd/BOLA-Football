@@ -52,8 +52,6 @@ def compute_offside_decision(
                 _signed_progress(leading_x, attack_direction)
                 > _signed_progress(offside_x, attack_direction)
             ),
-            leading_x=leading_x,
-            keypoint_name=player.leading_projected_keypoint_name(attack_direction),
         )
 
     return OffsideDecision(

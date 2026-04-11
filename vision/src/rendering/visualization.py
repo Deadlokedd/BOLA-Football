@@ -9,6 +9,16 @@ import numpy as np
 
 from ..domain import settings
 from ..domain.models import OffsideDecision, PlayerProjection
+from ..ui.player_geometry import bbox_to_ints
+from ..ui.style import (
+    COLOR_BLUE,
+    COLOR_RED,
+    PALETTE,
+    draw_panel,
+    draw_raster_text,
+    measure_raster_text,
+    render_theme_for_canvas,
+)
 
 _PLAYER_COLORS = [
     (0, 0, 255),
@@ -23,11 +33,11 @@ _PLAYER_COLORS = [
     (0, 255, 128),
 ]
 
-_COLOR_ATTACKER = (220, 180, 0)
-_COLOR_DEFENDER = (180, 0, 180)
-_COLOR_KEY_DEFENDER = (0, 215, 255)
-_COLOR_OFFSIDE = (0, 0, 220)
-_COLOR_ONSIDE = (80, 230, 0)
+_COLOR_ATTACKER = COLOR_RED
+_COLOR_DEFENDER = COLOR_BLUE
+_COLOR_KEY_DEFENDER = PALETTE.accent_yellow
+_COLOR_OFFSIDE = COLOR_RED
+_COLOR_ONSIDE = PALETTE.accent_green
 
 
 def draw_frame(
@@ -41,6 +51,9 @@ def draw_frame(
     """Render the annotated camera frame."""
     inverse_homography = np.linalg.inv(homography)
     canvas = image.copy()
+    offside_overlay = np.zeros_like(canvas)
+    ring_overlay = np.zeros_like(canvas)
+    occlusion_mask = _build_player_occlusion_mask(image.shape[:2], players)
 
     labels_active = labels is not None and offside_decision is not None
     key_defender_index = (
@@ -63,7 +76,7 @@ def draw_frame(
         ]
         if len(image_points) >= 2:
             points = np.array(image_points, dtype=np.int32).reshape(-1, 1, 2)
-            cv2.polylines(canvas, [points], False, _COLOR_OFFSIDE, 2, cv2.LINE_AA)
+            cv2.polylines(offside_overlay, [points], False, _COLOR_OFFSIDE, 3, cv2.LINE_8)
 
     for player in players:
         label = _label_for_player(labels, player.index)
@@ -76,29 +89,46 @@ def draw_frame(
         is_key_defender = labels_active and player.index == key_defender_index
         color = _player_color(player.index, label, is_key_defender, labels_active)
 
-        center_pitch = _player_pitch_center(player)
-        if not _in_pitch(center_pitch):
-            continue
-
-        center_img = _pitch_to_image(inverse_homography, center_pitch)
-        if center_img is None or not _in_image(center_img, image):
-            continue
-
-        radius_m = _player_pitch_radius(player, center_pitch, margin_m=0.4)
-        ring_points = _project_circle_on_frame(inverse_homography, center_pitch, radius_m)
-        if ring_points is not None:
+        ring = _player_ground_ring_on_frame(
+            homography,
+            inverse_homography,
+            player,
+            image,
+            margin_m=0.35,
+        )
+        if ring is not None:
             thickness = 4 if is_key_defender else 2
-            cv2.polylines(canvas, [ring_points], True, color, thickness, cv2.LINE_AA)
+            cv2.polylines(ring_overlay, [ring], True, color, thickness, cv2.LINE_8)
             if is_key_defender:
-                cv2.polylines(
-                    canvas,
-                    [ring_points],
-                    True,
-                    _COLOR_KEY_DEFENDER,
-                    thickness,
-                    cv2.LINE_AA,
+                key_ring = _player_ground_ring_on_frame(
+                    homography,
+                    inverse_homography,
+                    player,
+                    image,
+                    margin_m=0.65,
                 )
+                if key_ring is not None:
+                    cv2.polylines(
+                        ring_overlay,
+                        [key_ring],
+                        True,
+                        _COLOR_KEY_DEFENDER,
+                        thickness,
+                        cv2.LINE_8,
+                    )
 
+    _apply_line_overlay(canvas, offside_overlay, occlusion_mask=occlusion_mask)
+    _apply_line_overlay(canvas, ring_overlay)
+
+    for player in players:
+        label = _label_for_player(labels, player.index)
+        if labels_active and label not in (
+            settings.ATTACKING_TEAM_LABEL,
+            settings.DEFENDING_TEAM_LABEL,
+        ):
+            continue
+
+        attackers = offside_decision.attackers if offside_decision is not None else {}
         max_pitch_xy = player.projected_keypoints[
             player.leading_projected_keypoint_name(effective_attack_direction)
         ]
@@ -109,8 +139,9 @@ def draw_frame(
         if max_px is None or not _in_image(max_px, image):
             continue
 
-        cv2.circle(canvas, max_px, 5, color, -1, cv2.LINE_AA)
-        cv2.circle(canvas, max_px, 5, (0, 0, 0), 1, cv2.LINE_AA)
+        point_color = _point_color(player.index, label, labels_active)
+        cv2.circle(canvas, max_px, 5, point_color, -1, cv2.LINE_AA)
+        cv2.circle(canvas, max_px, 5, PALETTE.white, 1, cv2.LINE_8)
 
         if labels_active and label == settings.ATTACKING_TEAM_LABEL:
             attacker_state = attackers.get(player.index)
@@ -167,15 +198,11 @@ def draw_birds_eye(
             2,
             cv2.LINE_AA,
         )
-        cv2.putText(
+        _draw_state_tag(
             canvas,
-            "OFFSIDE",
-            (col_line + 4, margin + 14),
-            cv2.FONT_HERSHEY_SIMPLEX,
-            0.36,
-            _COLOR_OFFSIDE,
-            1,
-            cv2.LINE_AA,
+            (col_line + 4, margin + 18),
+            True,
+            onside_color=_COLOR_ONSIDE,
         )
 
     for player in players:
@@ -209,17 +236,11 @@ def draw_birds_eye(
         if labels_active and label == settings.ATTACKING_TEAM_LABEL:
             attacker_state = attackers.get(player.index)
             if attacker_state is not None:
-                tag = "OFF" if attacker_state.is_offside else "ON"
-                tag_color = _COLOR_OFFSIDE if attacker_state.is_offside else _COLOR_ONSIDE
-                cv2.putText(
+                _draw_state_tag(
                     canvas,
-                    tag,
-                    (col + 9, row - 3),
-                    cv2.FONT_HERSHEY_SIMPLEX,
-                    0.36,
-                    tag_color,
-                    1,
-                    cv2.LINE_AA,
+                    (col + 10, row - 8),
+                    attacker_state.is_offside,
+                    onside_color=_COLOR_ONSIDE,
                 )
 
     return canvas
@@ -258,49 +279,146 @@ def _in_image(point: tuple[int, int], image: np.ndarray) -> bool:
     return 0 <= point[0] < width and 0 <= point[1] < height
 
 
-def _player_pitch_center(player: PlayerProjection) -> tuple[float, float]:
-    xs = [float(point[0]) for point in player.projected_keypoints.values()]
-    ys = [float(point[1]) for point in player.projected_keypoints.values()]
-    return float(np.mean(xs)), float(np.mean(ys))
-
-
-def _player_pitch_radius(
-    player: PlayerProjection,
-    center: tuple[float, float],
-    margin_m: float,
-) -> float:
-    center_x, center_y = center
-    distances = [
-        np.hypot(float(point[0]) - center_x, float(point[1]) - center_y)
-        for point in player.projected_keypoints.values()
-    ]
-    return max(distances) + margin_m if distances else 0.5 + margin_m
-
-
-def _project_circle_on_frame(
+def _player_ground_ring_on_frame(
+    homography: np.ndarray,
     inverse_homography: np.ndarray,
-    center_pitch: tuple[float, float],
-    radius_m: float,
-    n_points: int = 36,
+    player: PlayerProjection,
+    image: np.ndarray,
+    margin_m: float = 0.35,
+    n_points: int = 40,
 ) -> np.ndarray | None:
-    center_x, center_y = center_pitch
-    angles = np.linspace(0, 2 * np.pi, n_points, endpoint=False)
-    image_points = []
-    for angle in angles:
-        point = _pitch_to_image(
-            inverse_homography,
-            (
-                center_x + radius_m * np.cos(angle),
-                center_y + radius_m * np.sin(angle),
-            ),
-        )
-        if point is not None:
-            image_points.append(point)
-
-    if len(image_points) < 3:
+    center = _ground_ring_center_on_image(player)
+    if center is None:
+        return None
+    if not _in_image(center, image):
         return None
 
-    return np.array(image_points, dtype=np.int32).reshape(-1, 1, 2)
+    x0, _y0, x1, _y1 = bbox_to_ints(player.bbox)
+    bbox_width = max(1.0, float(x1 - x0))
+    center_pitch = _image_to_pitch(homography, center)
+    if center_pitch is None:
+        return None
+
+    half_width_px = bbox_width / 2.0
+    left_pitch = _image_to_pitch(homography, (center[0] - half_width_px, center[1]))
+    right_pitch = _image_to_pitch(homography, (center[0] + half_width_px, center[1]))
+    if left_pitch is None or right_pitch is None:
+        return None
+
+    radius_m = (
+        float(np.linalg.norm(left_pitch - center_pitch))
+        + float(np.linalg.norm(right_pitch - center_pitch))
+    ) / 2.0
+    if radius_m <= 1e-6:
+        return None
+
+    scale = 1.0
+    if margin_m > 0.35:
+        scale += ((margin_m - 0.35) / 0.30) * 0.25
+    radius_m *= scale
+
+    angles = np.linspace(0, 2 * np.pi, n_points, endpoint=False)
+    projected_ring: list[tuple[int, int]] = []
+    visible_points = 0
+    for angle in angles:
+        pitch_point = (
+            float(center_pitch[0] + radius_m * np.cos(angle)),
+            float(center_pitch[1] + radius_m * np.sin(angle)),
+        )
+        point = _pitch_to_image(inverse_homography, pitch_point)
+        if point is None:
+            continue
+        projected_ring.append(point)
+        if _in_image(point, image):
+            visible_points += 1
+
+    if len(projected_ring) < 6 or visible_points == 0:
+        return None
+
+    return np.array(projected_ring, dtype=np.int32).reshape(-1, 1, 2)
+
+
+def _image_to_pitch(
+    homography: np.ndarray,
+    image_xy: tuple[float, float] | np.ndarray,
+) -> np.ndarray | None:
+    point = np.array([[[float(image_xy[0]), float(image_xy[1])]]], dtype=np.float32)
+    try:
+        pitch_xy = cv2.perspectiveTransform(point, homography)[0, 0]
+    except cv2.error:
+        return None
+    if not np.all(np.isfinite(pitch_xy)):
+        return None
+    return pitch_xy.astype(np.float32)
+
+
+def _ground_ring_center_on_image(player: PlayerProjection) -> tuple[int, int] | None:
+    ankle_midpoint = _ankle_midpoint_on_image(player)
+    if ankle_midpoint is not None:
+        return ankle_midpoint
+    x0, _y0, x1, y1 = bbox_to_ints(player.bbox)
+    return int(round((x0 + x1) / 2.0)), int(round(y1))
+
+
+def _ankle_midpoint_on_image(player: PlayerProjection) -> tuple[int, int] | None:
+    if player.keypoints_body17.shape[0] <= settings.ANKLE_RIGHT_INDEX:
+        return None
+
+    x0, y0, x1, y1 = bbox_to_ints(player.bbox)
+    width = max(1.0, float(x1 - x0))
+    height = max(1.0, float(y1 - y0))
+    valid_points: list[np.ndarray] = []
+    for ankle_index in (settings.ANKLE_LEFT_INDEX, settings.ANKLE_RIGHT_INDEX):
+        point = np.asarray(player.keypoints_body17[ankle_index], dtype=np.float32)
+        if not np.all(np.isfinite(point)):
+            return None
+        if player.keypoint_scores_body17 is not None:
+            score = float(player.keypoint_scores_body17[ankle_index])
+            if score < settings.KEYPOINT_SCORE_THRESHOLD:
+                return None
+        if not (
+            x0 - width * 0.25 <= float(point[0]) <= x1 + width * 0.25
+            and y0 - height * 0.25 <= float(point[1]) <= y1 + height * 0.50
+        ):
+            return None
+        valid_points.append(point)
+
+    midpoint = np.mean(np.array(valid_points, dtype=np.float32), axis=0)
+    return int(round(float(midpoint[0]))), int(round(float(midpoint[1])))
+
+
+def _build_player_occlusion_mask(
+    image_shape: tuple[int, int],
+    players: Sequence[PlayerProjection],
+    *,
+    padding: int = 1,
+) -> np.ndarray:
+    """Build a filled bbox mask used to hide line overlays behind players."""
+    image_height, image_width = image_shape
+    mask = np.zeros((image_height, image_width), dtype=np.uint8)
+    for player in players:
+        x0, y0, x1, y1 = bbox_to_ints(player.bbox)
+        left = max(0, min(x0 - padding, image_width - 1))
+        top = max(0, min(y0 - padding, image_height - 1))
+        right = max(0, min(x1 + padding, image_width - 1))
+        bottom = max(0, min(y1 + padding, image_height - 1))
+        if left >= right or top >= bottom:
+            continue
+        cv2.rectangle(mask, (left, top), (right, bottom), 255, -1)
+    return mask
+
+
+def _apply_line_overlay(
+    canvas: np.ndarray,
+    line_overlay: np.ndarray,
+    *,
+    occlusion_mask: np.ndarray | None = None,
+) -> None:
+    """Composite only line pixels, optionally hiding them behind player masks."""
+    line_mask = np.any(line_overlay != 0, axis=2)
+    if occlusion_mask is not None:
+        line_mask &= occlusion_mask == 0
+    canvas[line_mask] = line_overlay[line_mask]
 
 
 def _draw_pitch_lines(
@@ -376,10 +494,29 @@ def _draw_pitch_lines(
         settings.FIELD_WIDTH / 2,
     )
     radius_px = int(round(settings.CENTER_CIRCLE_RADIUS * scale))
+    penalty_arc_angle = settings.penalty_arc_half_angle_deg()
     cv2.circle(canvas, left_spot, 4, black, -1)
     cv2.circle(canvas, right_spot, 4, black, -1)
-    cv2.ellipse(canvas, left_spot, (radius_px, radius_px), 0, -53, 53, black, line_width)
-    cv2.ellipse(canvas, right_spot, (radius_px, radius_px), 0, 127, 233, black, line_width)
+    cv2.ellipse(
+        canvas,
+        left_spot,
+        (radius_px, radius_px),
+        0,
+        -penalty_arc_angle,
+        penalty_arc_angle,
+        black,
+        line_width,
+    )
+    cv2.ellipse(
+        canvas,
+        right_spot,
+        (radius_px, radius_px),
+        0,
+        180 - penalty_arc_angle,
+        180 + penalty_arc_angle,
+        black,
+        line_width,
+    )
 
 
 def _player_color(
@@ -397,6 +534,18 @@ def _player_color(
     return _COLOR_DEFENDER
 
 
+def _point_color(
+    player_index: int,
+    label: str | None,
+    labels_active: bool,
+) -> tuple[int, int, int]:
+    if not labels_active:
+        return _PLAYER_COLORS[player_index % len(_PLAYER_COLORS)]
+    if label == settings.ATTACKING_TEAM_LABEL:
+        return _COLOR_ATTACKER
+    return _COLOR_DEFENDER
+
+
 def _draw_state_tag(
     canvas: np.ndarray,
     anchor: tuple[int, int],
@@ -404,30 +553,29 @@ def _draw_state_tag(
     onside_color: tuple[int, int, int],
 ) -> None:
     tag = "OFF" if is_offside else "ON"
-    background = (30, 30, 200) if is_offside else onside_color
-    (text_width, text_height), _ = cv2.getTextSize(
-        tag,
-        cv2.FONT_HERSHEY_SIMPLEX,
-        0.48,
-        2,
-    )
-    text_x, text_y = anchor[0] + 7, anchor[1] - 5
-    cv2.rectangle(
+    background = _COLOR_OFFSIDE if is_offside else onside_color
+    theme = render_theme_for_canvas(canvas)
+    font_px = theme.font_px(15 if is_offside else 13)
+    text_width, text_height = measure_raster_text(tag, font_px=font_px, weight="bold")
+    pad_x = theme.px(8 if is_offside else 6)
+    pad_y = theme.px(5 if is_offside else 4)
+    x0 = anchor[0]
+    y0 = max(theme.px(8), anchor[1] - text_height - pad_y * 2)
+    draw_panel(
         canvas,
-        (text_x - 2, text_y - text_height - 4),
-        (text_x + text_width + 2, text_y + 4),
-        background,
-        -1,
+        (x0, y0),
+        (text_width + pad_x * 2, text_height + pad_y * 2),
+        fill_color=background,
+        alpha=0.98,
+        border_color=None,
     )
-    cv2.putText(
+    draw_raster_text(
         canvas,
         tag,
-        (text_x, text_y),
-        cv2.FONT_HERSHEY_SIMPLEX,
-        0.48,
-        (255, 255, 255),
-        2,
-        cv2.LINE_AA,
+        (x0 + pad_x, y0 + pad_y - 1),
+        font_px=font_px,
+        color=PALETTE.white,
+        weight="bold",
     )
 
 

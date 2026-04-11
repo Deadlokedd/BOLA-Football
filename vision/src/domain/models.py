@@ -2,15 +2,18 @@
 
 from __future__ import annotations
 
+import hashlib
 from dataclasses import dataclass, field
 from typing import Iterable
 
 import numpy as np
 
+from . import settings
+
 
 @dataclass(slots=True)
 class PitchPair:
-    """Pair linking an image point with a known pitch coordinate."""
+    """Pair linking an image point with its chosen pitch coordinate."""
 
     point_id: int
     image_point: tuple[float, float]
@@ -18,14 +21,28 @@ class PitchPair:
 
     @classmethod
     def from_dict(cls, data: dict) -> "PitchPair":
-        """Build a pitch pair from legacy or current JSON."""
+        """Build a pitch pair from legacy or current JSON.
+
+        The stored ``pitch_point`` is authoritative for downstream homography
+        and calibration steps. ``point_id`` remains a visual/reference label.
+        """
         point_id = data.get("point_id", data.get("id"))
         image_point = data.get("image_point", data.get("img_pt"))
+        point_id_int = int(point_id)
         pitch_point = data.get("pitch_point", data.get("pitch_pt"))
+        if pitch_point is None:
+            pitch_point = settings.PITCH_REFERENCE_POINTS.get(point_id_int)
+        if pitch_point is None:
+            raise ValueError(
+                f"PitchPair {point_id_int} is missing a stored pitch_point and no reference exists."
+            )
+        pitch_x = float(pitch_point[0])
+        pitch_y = float(pitch_point[1])
+
         return cls(
-            point_id=int(point_id),
+            point_id=point_id_int,
             image_point=(float(image_point[0]), float(image_point[1])),
-            pitch_point=(float(pitch_point[0]), float(pitch_point[1])),
+            pitch_point=(pitch_x, pitch_y),
         )
 
     def to_dict(self) -> dict[str, object]:
@@ -47,6 +64,26 @@ class CameraCalibration:
 
 
 @dataclass(slots=True)
+class CameraIntrinsics:
+    """Intrinsic camera parameters used to undistort frames and solve PnP."""
+
+    camera_matrix: np.ndarray
+    dist_coeffs: np.ndarray
+    image_width: int
+    image_height: int
+    source_path: str
+
+    @property
+    def signature(self) -> str:
+        """Stable fingerprint used to validate cached annotations."""
+        digest = hashlib.sha256()
+        digest.update(np.asarray(self.camera_matrix, dtype=np.float64).tobytes())
+        digest.update(np.asarray(self.dist_coeffs, dtype=np.float64).tobytes())
+        digest.update(f"{self.image_width}x{self.image_height}".encode("utf-8"))
+        return digest.hexdigest()
+
+
+@dataclass(slots=True)
 class ProjectedKeypointDebug:
     """Detailed debug information for one projected keypoint."""
 
@@ -55,7 +92,6 @@ class ProjectedKeypointDebug:
     image_point_xy: np.ndarray
     apparent_pitch_xy: np.ndarray
     projected_pitch_xy: np.ndarray | None
-    keypoint_3d: np.ndarray
     planar_distance_m: float
     used: bool
     skip_reason: str | None = None
@@ -69,8 +105,6 @@ class PlayerProjectionDebug:
     anchor_pixel_xy: np.ndarray
     anchor_score: float
     anchor_pitch_xy: np.ndarray
-    anchor_3d_index: int
-    anchor_3d_point: np.ndarray
     camera_center: np.ndarray
     keypoints: dict[str, ProjectedKeypointDebug]
 
@@ -80,10 +114,7 @@ class PlayerProjection:
     """Projected information for one detected player."""
 
     index: int
-    keypoints_2d: np.ndarray
     keypoints_body17: np.ndarray
-    keypoints_3d: np.ndarray
-    foot_pixels: dict[str, np.ndarray]
     anchor_name: str
     anchor_pitch_xy: np.ndarray
     projected_keypoints: dict[str, np.ndarray]
@@ -109,27 +140,12 @@ class PlayerProjection:
             key=lambda key: float(self.projected_keypoints[key][0]),
         )
 
-    def max_projected_x(self) -> float:
-        """Backward-compatible alias for rightward play."""
-        return self.leading_projected_x(attack_direction=1)
-
-    def max_projected_keypoint_name(self) -> str:
-        """Backward-compatible alias for rightward play."""
-        return self.leading_projected_keypoint_name(attack_direction=1)
-
 
 @dataclass(slots=True)
 class AttackerState:
     """Offside state for one attacking player."""
 
     is_offside: bool
-    leading_x: float
-    keypoint_name: str
-
-    @property
-    def max_x(self) -> float:
-        """Backward-compatible alias kept for older debug/JSON consumers."""
-        return self.leading_x
 
 
 @dataclass(slots=True)
@@ -144,11 +160,10 @@ class OffsideDecision:
 
 @dataclass(slots=True)
 class FrameProcessingResult:
-    """Projected data and timings for the target frame."""
+    """Projected data for the target frame."""
 
     frame: np.ndarray
     players: list[PlayerProjection]
-    timings: dict[str, float]
 
 
 def pitch_pairs_to_arrays(

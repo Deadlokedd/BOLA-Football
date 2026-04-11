@@ -108,10 +108,85 @@
         const ctx = canvas.getContext('2d');
 
         const SCALE = 8;
-        const PITCH_LENGTH = 105;
-        const PITCH_WIDTH = 68;
-        const CENTER_X = PITCH_LENGTH / 2;
-        const CENTER_Y = PITCH_WIDTH / 2;
+        const FIELD_LENGTH = 102.0;
+        const FIELD_WIDTH = 61.0;
+        const PENALTY_AREA_LENGTH = 16.5;
+        const PENALTY_AREA_WIDTH = 40.32;
+        const GOAL_AREA_LENGTH = 5.5;
+        const GOAL_AREA_WIDTH = 18.32;
+        const CENTER_CIRCLE_RADIUS = 9.15;
+        const PENALTY_SPOT_DISTANCE = 11.0;
+
+        canvas.width = Math.round(FIELD_LENGTH * SCALE);
+        canvas.height = Math.round(FIELD_WIDTH * SCALE);
+
+        function penaltyAreaY0() {
+            return (FIELD_WIDTH - PENALTY_AREA_WIDTH) / 2;
+        }
+
+        function goalAreaY0() {
+            return (FIELD_WIDTH - GOAL_AREA_WIDTH) / 2;
+        }
+
+        function fieldCenterX() {
+            return FIELD_LENGTH / 2;
+        }
+
+        function fieldCenterY() {
+            return FIELD_WIDTH / 2;
+        }
+
+        function penaltyArcOffsetY() {
+            const dx = PENALTY_AREA_LENGTH - PENALTY_SPOT_DISTANCE;
+            return Math.sqrt(CENTER_CIRCLE_RADIUS ** 2 - dx ** 2);
+        }
+
+        function penaltyArcAngleRad() {
+            const dx = PENALTY_AREA_LENGTH - PENALTY_SPOT_DISTANCE;
+            return Math.acos(dx / CENTER_CIRCLE_RADIUS);
+        }
+
+        function buildReferencePoints() {
+            const penaltyY = penaltyAreaY0();
+            const goalY = goalAreaY0();
+            const centerX = fieldCenterX();
+            const centerY = fieldCenterY();
+            const arcOffsetY = penaltyArcOffsetY();
+
+            return [
+                { id: 1, x: 0, y: 0 },
+                { id: 2, x: 0, y: penaltyY },
+                { id: 3, x: 0, y: goalY },
+                { id: 4, x: 0, y: goalY + GOAL_AREA_WIDTH },
+                { id: 5, x: 0, y: penaltyY + PENALTY_AREA_WIDTH },
+                { id: 6, x: 0, y: FIELD_WIDTH },
+                { id: 7, x: GOAL_AREA_LENGTH, y: goalY },
+                { id: 8, x: GOAL_AREA_LENGTH, y: goalY + GOAL_AREA_WIDTH },
+                { id: 9, x: PENALTY_SPOT_DISTANCE, y: centerY },
+                { id: 10, x: PENALTY_AREA_LENGTH, y: penaltyY },
+                { id: 11, x: PENALTY_AREA_LENGTH, y: centerY - arcOffsetY },
+                { id: 12, x: PENALTY_AREA_LENGTH, y: centerY + arcOffsetY },
+                { id: 13, x: PENALTY_AREA_LENGTH, y: penaltyY + PENALTY_AREA_WIDTH },
+                { id: 14, x: centerX, y: 0 },
+                { id: 15, x: centerX, y: centerY - CENTER_CIRCLE_RADIUS },
+                { id: 16, x: centerX, y: centerY },
+                { id: 17, x: centerX, y: centerY + CENTER_CIRCLE_RADIUS },
+                { id: 18, x: centerX, y: FIELD_WIDTH },
+                { id: 19, x: FIELD_LENGTH - PENALTY_AREA_LENGTH, y: penaltyY },
+                { id: 20, x: FIELD_LENGTH - PENALTY_AREA_LENGTH, y: centerY - arcOffsetY },
+                { id: 21, x: FIELD_LENGTH - PENALTY_AREA_LENGTH, y: centerY + arcOffsetY },
+                { id: 22, x: FIELD_LENGTH - PENALTY_AREA_LENGTH, y: penaltyY + PENALTY_AREA_WIDTH },
+                { id: 23, x: FIELD_LENGTH - PENALTY_SPOT_DISTANCE, y: centerY },
+                { id: 24, x: FIELD_LENGTH - GOAL_AREA_LENGTH, y: goalY },
+                { id: 25, x: FIELD_LENGTH - GOAL_AREA_LENGTH, y: goalY + GOAL_AREA_WIDTH },
+                { id: 26, x: FIELD_LENGTH, y: 0 },
+                { id: 27, x: FIELD_LENGTH, y: penaltyY },
+                { id: 28, x: FIELD_LENGTH, y: goalY },
+                { id: 29, x: FIELD_LENGTH, y: goalY + GOAL_AREA_WIDTH },
+                { id: 30, x: FIELD_LENGTH, y: penaltyY + PENALTY_AREA_WIDTH },
+                { id: 31, x: FIELD_LENGTH, y: FIELD_WIDTH }
+            ];
+        }
 
         function toCanvas(x, y) {
             return {
@@ -132,92 +207,75 @@
         function drawPitch() {
             ctx.strokeStyle = '#000000';
             ctx.lineWidth = 2;
+            const centerX = fieldCenterX();
+            const centerY = fieldCenterY();
+            const penaltyY = penaltyAreaY0();
+            const goalY = goalAreaY0();
+            const penaltyArcAngle = penaltyArcAngleRad();
 
             // Bordes exteriores
-            drawLine(0, 0, PITCH_LENGTH, 0);
-            drawLine(PITCH_LENGTH, 0, PITCH_LENGTH, PITCH_WIDTH);
-            drawLine(PITCH_LENGTH, PITCH_WIDTH, 0, PITCH_WIDTH);
-            drawLine(0, PITCH_WIDTH, 0, 0);
+            drawLine(0, 0, FIELD_LENGTH, 0);
+            drawLine(FIELD_LENGTH, 0, FIELD_LENGTH, FIELD_WIDTH);
+            drawLine(FIELD_LENGTH, FIELD_WIDTH, 0, FIELD_WIDTH);
+            drawLine(0, FIELD_WIDTH, 0, 0);
 
             // Línea central
-            drawLine(CENTER_X, 0, CENTER_X, PITCH_WIDTH);
+            drawLine(centerX, 0, centerX, FIELD_WIDTH);
 
             // Círculo central
-            const center = toCanvas(CENTER_X, CENTER_Y);
+            const center = toCanvas(centerX, centerY);
             ctx.beginPath();
-            ctx.arc(center.cx, center.cy, 9.15 * SCALE, 0, Math.PI * 2);
+            ctx.arc(center.cx, center.cy, CENTER_CIRCLE_RADIUS * SCALE, 0, Math.PI * 2);
             ctx.stroke();
 
             // --- LADO IZQUIERDO ---
             // Área grande
-            drawLine(0, 13.84, 16.5, 13.84);
-            drawLine(16.5, 13.84, 16.5, 54.16);
-            drawLine(0, 54.16, 16.5, 54.16);
+            drawLine(0, penaltyY, PENALTY_AREA_LENGTH, penaltyY);
+            drawLine(PENALTY_AREA_LENGTH, penaltyY, PENALTY_AREA_LENGTH, penaltyY + PENALTY_AREA_WIDTH);
+            drawLine(0, penaltyY + PENALTY_AREA_WIDTH, PENALTY_AREA_LENGTH, penaltyY + PENALTY_AREA_WIDTH);
 
             // Área pequeña
-            drawLine(0, 24.84, 5.5, 24.84);
-            drawLine(5.5, 24.84, 5.5, 43.16);
-            drawLine(0, 43.16, 5.5, 43.16);
+            drawLine(0, goalY, GOAL_AREA_LENGTH, goalY);
+            drawLine(GOAL_AREA_LENGTH, goalY, GOAL_AREA_LENGTH, goalY + GOAL_AREA_WIDTH);
+            drawLine(0, goalY + GOAL_AREA_WIDTH, GOAL_AREA_LENGTH, goalY + GOAL_AREA_WIDTH);
 
             // Arco del área izquierda
-            const penSpotLeft = toCanvas(11, 34);
+            const penSpotLeft = toCanvas(PENALTY_SPOT_DISTANCE, centerY);
             ctx.beginPath();
-            ctx.arc(penSpotLeft.cx, penSpotLeft.cy, 9.15 * SCALE, -0.927, 0.927);
+            ctx.arc(
+                penSpotLeft.cx,
+                penSpotLeft.cy,
+                CENTER_CIRCLE_RADIUS * SCALE,
+                -penaltyArcAngle,
+                penaltyArcAngle
+            );
             ctx.stroke();
 
             // --- LADO DERECHO ---
             // Área grande
-            drawLine(105, 13.84, 88.5, 13.84);
-            drawLine(88.5, 13.84, 88.5, 54.16);
-            drawLine(105, 54.16, 88.5, 54.16);
+            drawLine(FIELD_LENGTH, penaltyY, FIELD_LENGTH - PENALTY_AREA_LENGTH, penaltyY);
+            drawLine(FIELD_LENGTH - PENALTY_AREA_LENGTH, penaltyY, FIELD_LENGTH - PENALTY_AREA_LENGTH, penaltyY + PENALTY_AREA_WIDTH);
+            drawLine(FIELD_LENGTH, penaltyY + PENALTY_AREA_WIDTH, FIELD_LENGTH - PENALTY_AREA_LENGTH, penaltyY + PENALTY_AREA_WIDTH);
 
             // Área pequeña
-            drawLine(105, 24.84, 99.5, 24.84);
-            drawLine(99.5, 24.84, 99.5, 43.16);
-            drawLine(105, 43.16, 99.5, 43.16);
+            drawLine(FIELD_LENGTH, goalY, FIELD_LENGTH - GOAL_AREA_LENGTH, goalY);
+            drawLine(FIELD_LENGTH - GOAL_AREA_LENGTH, goalY, FIELD_LENGTH - GOAL_AREA_LENGTH, goalY + GOAL_AREA_WIDTH);
+            drawLine(FIELD_LENGTH, goalY + GOAL_AREA_WIDTH, FIELD_LENGTH - GOAL_AREA_LENGTH, goalY + GOAL_AREA_WIDTH);
 
             // Arco del área derecha
-            const penSpotRight = toCanvas(94, 34);
+            const penSpotRight = toCanvas(FIELD_LENGTH - PENALTY_SPOT_DISTANCE, centerY);
             ctx.beginPath();
-            ctx.arc(penSpotRight.cx, penSpotRight.cy, 9.15 * SCALE, Math.PI - 0.927, Math.PI + 0.927);
+            ctx.arc(
+                penSpotRight.cx,
+                penSpotRight.cy,
+                CENTER_CIRCLE_RADIUS * SCALE,
+                Math.PI - penaltyArcAngle,
+                Math.PI + penaltyArcAngle
+            );
             ctx.stroke();
         }
 
-        // Puntos reordenados lógicamente (De izquierda a derecha, de abajo hacia arriba)
-        // Se añadieron los puntos 15 y 17 correspondientes a la intersección del círculo central.
-        const points = [
-            { id: 1, x: 0, y: 0 },
-            { id: 2, x: 0, y: 13.84 },
-            { id: 3, x: 0, y: 24.84 },
-            { id: 4, x: 0, y: 43.16 },
-            { id: 5, x: 0, y: 54.16 },
-            { id: 6, x: 0, y: 68 },
-            { id: 7, x: 5.5, y: 24.84 },
-            { id: 8, x: 5.5, y: 43.16 },
-            { id: 9, x: 11, y: 34 },
-            { id: 10, x: 16.5, y: 13.84 },
-            { id: 11, x: 16.5, y: 26.69 },
-            { id: 12, x: 16.5, y: 41.31 },
-            { id: 13, x: 16.5, y: 54.16 },
-            { id: 14, x: 52.5, y: 0 },
-            { id: 15, x: 52.5, y: 24.85 },
-            { id: 16, x: 52.5, y: 34 },
-            { id: 17, x: 52.5, y: 43.15 },
-            { id: 18, x: 52.5, y: 68 },
-            { id: 19, x: 88.5, y: 13.84 },
-            { id: 20, x: 88.5, y: 26.69 },
-            { id: 21, x: 88.5, y: 41.31 },
-            { id: 22, x: 88.5, y: 54.16 },
-            { id: 23, x: 94, y: 34 },
-            { id: 24, x: 99.5, y: 24.84 },
-            { id: 25, x: 99.5, y: 43.16 },
-            { id: 26, x: 105, y: 0 },
-            { id: 27, x: 105, y: 13.84 },
-            { id: 28, x: 105, y: 24.84 },
-            { id: 29, x: 105, y: 43.16 },
-            { id: 30, x: 105, y: 54.16 },
-            { id: 31, x: 105, y: 68 }
-        ];
+        const points = buildReferencePoints();
 
         function drawPoints() {
             const legend = document.getElementById('legend');

@@ -20,13 +20,11 @@ class ProjectStorage:
 
     def __init__(self, video_file: str, target_sec: float) -> None:
         self.preload_dir = paths.PRELOAD_DIR
-        self.results_dir = paths.RESULTS_DIR
         self.visualizations_dir = paths.RESULTS_IMAGES_DIR
-        self.debug_visualizations_dir = paths.RESULTS_DEBUG_IMAGES_DIR
+        self.debug_visualizations_dir = paths.RESULTS_IMAGES_DIR
         self.results_json_dir = paths.RESULTS_JSON_DIR
         preload_suffix = _build_preload_suffix(video_file, target_sec)
         self.pitch_pairs_path = self.preload_dir / f"pitch_pairs_{preload_suffix}.json"
-        self.team_labels_path = self.preload_dir / f"team_labels_{preload_suffix}.json"
 
     def prepare_output_dirs(self) -> None:
         """Reset generated outputs while preserving reusable preload data."""
@@ -38,27 +36,41 @@ class ProjectStorage:
         """Return the path to a raw input video."""
         return paths.VIDEOS_DIR / filename
 
-    def load_pitch_pairs(self) -> list[PitchPair] | None:
+    def load_pitch_pairs(
+        self,
+        expected_frame_space: str | None = None,
+        expected_intrinsics_signature: str | None = None,
+    ) -> list[PitchPair] | None:
         """Load cached pitch calibration pairs if available."""
         if not self.pitch_pairs_path.exists():
             return None
         data = _load_json(self.pitch_pairs_path)
-        return [PitchPair.from_dict(item) for item in data]
-
-    def save_pitch_pairs(self, pitch_pairs: Sequence[PitchPair]) -> None:
-        """Persist pitch calibration pairs for future runs."""
-        payload = [pair.to_dict() for pair in pitch_pairs]
-        _save_json(payload, self.pitch_pairs_path)
-
-    def load_team_labels(self) -> list[str | None] | None:
-        """Load cached team labels if available."""
-        if not self.team_labels_path.exists():
+        payload = _load_cached_sequence(
+            data,
+            sequence_key="pitch_pairs",
+            expected_frame_space=expected_frame_space,
+            expected_intrinsics_signature=expected_intrinsics_signature,
+        )
+        if payload is None:
             return None
-        return list(_load_json(self.team_labels_path))
+        return [PitchPair.from_dict(item) for item in payload]
 
-    def save_team_labels(self, labels: Sequence[str | None]) -> None:
-        """Persist team labels for future runs."""
-        _save_json(list(labels), self.team_labels_path)
+    def save_pitch_pairs(
+        self,
+        pitch_pairs: Sequence[PitchPair],
+        *,
+        frame_space: str = "raw",
+        intrinsics_signature: str | None = None,
+        intrinsics_source: str | None = None,
+    ) -> None:
+        """Persist pitch calibration pairs for future runs."""
+        payload = {
+            "frame_space": frame_space,
+            "intrinsics_signature": intrinsics_signature,
+            "intrinsics_source": intrinsics_source,
+            "pitch_pairs": [pair.to_dict() for pair in pitch_pairs],
+        }
+        _save_json(payload, self.pitch_pairs_path)
 
     def save_visualizations(
         self,
@@ -118,6 +130,30 @@ def _save_json(data: Any, path: Path) -> None:
 def _load_json(path: Path) -> Any:
     with path.open("r", encoding="utf-8") as handle:
         return json.load(handle)
+
+
+def _load_cached_sequence(
+    data: Any,
+    *,
+    sequence_key: str,
+    expected_frame_space: str | None,
+    expected_intrinsics_signature: str | None,
+) -> list[Any] | None:
+    if isinstance(data, dict):
+        frame_space = data.get("frame_space", "raw")
+        intrinsics_signature = data.get("intrinsics_signature")
+        if expected_frame_space is not None and frame_space != expected_frame_space:
+            return None
+        if expected_intrinsics_signature != intrinsics_signature:
+            return None
+        payload = data.get(sequence_key, [])
+        return list(payload)
+
+    if expected_frame_space not in (None, "raw"):
+        return None
+    if expected_intrinsics_signature is not None:
+        return None
+    return list(data)
 
 
 def _to_json_compatible(value: Any) -> Any:
