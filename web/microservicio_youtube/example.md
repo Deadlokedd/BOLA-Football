@@ -10,18 +10,10 @@ curl http://localhost:8003/status
 curl -X POST http://localhost:8003/start
 ```
 
-## Forzar una cartela de 5 segundos
+## Congelar un frame durante 5 segundos
 
 ```bash
-curl -X POST http://localhost:8003/interrupt \
-  -H "Content-Type: application/json" \
-  -d '{"seconds": 5}'
-```
-
-## Forzar una cartela custom
-
-```bash
-curl -X POST http://localhost:8003/interrupt \
-  -H "Content-Type: application/json" \
-  -d '{"seconds": 5, "image_path": "/tmp/cartela.png"}'
+curl -X POST http://localhost:8003/freeze-frame \
+  -H "Content-Type: image/jpeg" \
+  --data-binary "@/tmp/frame.jpg"
 ```

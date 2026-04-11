@@ -3,10 +3,9 @@
 Microservicio para:
 
 - leer el flujo RTSP `rtsp://localhost:8554/video`
-- procesar frames sin bloquear la entrada
-- mantener en la esquina inferior izquierda el ultimo resultado procesado valido
+- mantener en la esquina inferior izquierda el ultimo frame procesado disponible
 - emitir el resultado a YouTube por RTMP
-- mostrar una imagen estatica durante 5 segundos y volver al directo actual
+- congelar un frame enviado desde la web durante 5 segundos
 
 ## Comportamiento del procesado
 
@@ -16,7 +15,9 @@ El servicio desacopla tres tareas:
 2. Procesado
 3. Salida RTMP
 
-La captura siempre conserva el frame mas reciente. El procesador no intenta ir frame a frame: cuando termina una ejecucion, toma el frame mas nuevo disponible en ese instante. Si el procesado tarda mas que el stream original, el overlay de la esquina inferior izquierda no cambia hasta que haya un nuevo resultado.
+La base del directo siempre es el RTSP original. El procesado de la esquina inferior izquierda no bloquea el stream principal: cuando termina, coge el frame mas reciente disponible. Mientras no haya un nuevo resultado procesado, se mantiene el ultimo overlay valido.
+
+Si desde la web se pulsa `Enviar frame`, ese frame capturado pasa a ocupar toda la salida de YouTube durante 5 segundos. La captura RTSP y el procesado siguen vivos por debajo, asi que al terminar vuelve al momento actual del directo.
 
 ## Estructura
 
@@ -37,9 +38,9 @@ La captura siempre conserva el frame mas reciente. El procesador no intenta ir f
 export SOURCE_RTSP_URL="rtsp://localhost:8554/video"
 export YOUTUBE_RTMP_URL="rtmp://a.rtmp.youtube.com/live2"
 export YOUTUBE_STREAM_KEY="xxxx-xxxx-xxxx-xxxx-xxxx"
-export SLATE_IMAGE_PATH="/ruta/a/imagen.png"
 export YOUTUBE_SERVICE_PORT="8003"
 export YOUTUBE_AUTO_START="1"
+export FREEZE_DURATION_SECONDS="5"
 ```
 
 Si `YOUTUBE_STREAM_KEY` esta definido, el destino final sera:
@@ -64,7 +65,7 @@ python3 main.py
 - `GET /status`: estado detallado
 - `POST /start`: arranca la retransmision
 - `POST /stop`: detiene la retransmision
-- `POST /interrupt`: muestra imagen estatica durante unos segundos
+- `POST /freeze-frame`: congela el frame enviado durante 5 segundos
 
 ## Ejemplos
 
@@ -74,27 +75,18 @@ Arrancar con la configuracion por defecto:
 curl -X POST http://localhost:8003/start
 ```
 
-Mostrar la imagen estatica durante 5 segundos:
+Congelar un frame durante 5 segundos:
 
 ```bash
-curl -X POST http://localhost:8003/interrupt \
-  -H "Content-Type: application/json" \
-  -d '{"seconds": 5}'
+curl -X POST http://localhost:8003/freeze-frame \
+  -H "Content-Type: image/jpeg" \
+  --data-binary "@/ruta/a/frame.jpg"
 ```
 
-Mostrar una imagen concreta:
+## Integracion con la web
 
-```bash
-curl -X POST http://localhost:8003/interrupt \
-  -H "Content-Type: application/json" \
-  -d '{"seconds": 5, "image_path": "/ruta/a/cartela.png"}'
-```
+La web ya esta preparada para:
 
-## Donde meter vuestro procesamiento real
-
-Editad `processor.py` y sustituid la funcion `process_frame(...)` por vuestra logica. El microservicio ya garantiza:
-
-- no procesar todos los frames
-- saltar siempre al frame mas reciente cuando termina el procesamiento
-- mantener el ultimo overlay valido mientras no exista uno nuevo
-- no pausar el directo cuando se muestra la imagen estatica
+- iniciar el stream a YouTube mediante un boton
+- capturar un frame del video seleccionado
+- enviar ese frame manualmente para congelarlo 5 segundos en YouTube

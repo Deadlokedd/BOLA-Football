@@ -27,6 +27,7 @@ class VideoState(rx.State):
     biblioteca: dict[str, list[str]] = {}
     video_actual: str = ""
     frame_actual: str = ""
+    frame_listo_para_enviar: bool = False
 
     # --- Variables del formulario de configuración ---
     color_equipo_a: str = ""
@@ -85,6 +86,7 @@ class VideoState(rx.State):
     def reset_app(self):
         self.video_actual = ""
         self.frame_actual = ""
+        self.frame_listo_para_enviar = False
 
     # --- Lógica de la biblioteca de vídeos ---
     async def actualizar_biblioteca(self):
@@ -132,6 +134,10 @@ class VideoState(rx.State):
     def seleccionar_video(self, ruta: str):
         self.video_actual = ruta
         self.frame_actual = ""
+        self.frame_listo_para_enviar = False
+
+    def _youtube_service_base_url(self) -> str:
+        return os.getenv("YOUTUBE_SERVICE_URL", "http://localhost:8003").rstrip("/")
 
     async def capturar_frame(self, tiempo: float):
         print("\n----- EVENTO DESDE WEB -----")
@@ -147,7 +153,7 @@ class VideoState(rx.State):
 
         payload = {"video_path": ruta_video, "time_seconds": tiempo, "format": "jpeg"}
 
-        async with httpx.AsyncClient() as client:
+        async with httpx.AsyncClient(timeout=10.0) as client:
             r = await client.post("http://localhost:8001/extract-frame", json=payload)
 
             print("RESPUESTA TIMECUTTER:", r.status_code)
@@ -156,6 +162,7 @@ class VideoState(rx.State):
                 imagen = base64.b64encode(r.content).decode()
                 async with self:
                     self.frame_actual = f"data:image/jpeg;base64,{imagen}"
+                    self.frame_listo_para_enviar = True
 
     @rx.event
     def iniciar_grabacion(self):
@@ -171,17 +178,37 @@ class VideoState(rx.State):
             print(f"Error enviando mensaje MQTT: {e}")
 
     @rx.event
-    async def mostrar_imagen_youtube(self):
+    async def iniciar_streaming_youtube(self):
         try:
             async with httpx.AsyncClient(timeout=5.0) as client:
                 response = await client.post(
-                    os.getenv("YOUTUBE_CONTROL_URL", "http://localhost:8003/interrupt"),
-                    json={"seconds": 5},
+                    f"{self._youtube_service_base_url()}/start",
                 )
                 response.raise_for_status()
-                print("Imagen estática enviada al microservicio de YouTube")
+                print("Streaming a YouTube iniciado")
         except Exception as e:
-            print(f"Error activando imagen estática en YouTube: {e}")
+            print(f"Error iniciando el streaming de YouTube: {e}")
+
+    @rx.event
+    async def enviar_frame_youtube(self):
+        if not self.frame_actual:
+            print("No hay frame capturado para enviar")
+            return
+
+        try:
+            _, encoded = self.frame_actual.split(",", 1)
+            image_bytes = base64.b64decode(encoded)
+
+            async with httpx.AsyncClient(timeout=10.0) as client:
+                response = await client.post(
+                    f"{self._youtube_service_base_url()}/freeze-frame",
+                    content=image_bytes,
+                    headers={"Content-Type": "image/jpeg"},
+                )
+                response.raise_for_status()
+                print("Frame enviado a YouTube durante 5 segundos")
+        except Exception as e:
+            print(f"Error enviando el frame congelado a YouTube: {e}")
 
 
 # --- NUEVO ESTADO PARA LA GRÁFICA EN TIEMPO REAL ---

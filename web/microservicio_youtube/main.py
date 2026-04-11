@@ -7,24 +7,18 @@ import subprocess
 import threading
 import time
 from dataclasses import asdict, dataclass
-from pathlib import Path
 from typing import Any
 
 import cv2
 import numpy as np
 import uvicorn
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Request
 from pydantic import BaseModel, Field
 
 try:
     from .processor import process_frame
 except ImportError:
     from processor import process_frame
-
-
-BASE_DIR = Path(__file__).resolve().parent
-PROJECT_ROOT = BASE_DIR.parent
-DEFAULT_SLATE_PATH = PROJECT_ROOT / "Web" / "assets" / "logo.png"
 
 
 logging.basicConfig(
@@ -42,7 +36,6 @@ class RelaySettings:
         "YOUTUBE_RTMP_URL", "rtmp://a.rtmp.youtube.com/live2"
     )
     youtube_stream_key: str = os.getenv("YOUTUBE_STREAM_KEY", "")
-    slate_image_path: str = os.getenv("SLATE_IMAGE_PATH", str(DEFAULT_SLATE_PATH))
     overlay_scale: float = float(os.getenv("OVERLAY_SCALE", "0.28"))
     overlay_margin_px: int = int(os.getenv("OVERLAY_MARGIN_PX", "24"))
     output_fps: float = float(os.getenv("OUTPUT_FPS", "0"))
@@ -52,7 +45,7 @@ class RelaySettings:
     ffmpeg_preset: str = os.getenv("FFMPEG_PRESET", "veryfast")
     video_bitrate: str = os.getenv("VIDEO_BITRATE", "4500k")
     audio_bitrate: str = os.getenv("AUDIO_BITRATE", "128k")
-    default_slate_seconds: float = float(os.getenv("DEFAULT_SLATE_SECONDS", "5"))
+    freeze_duration_seconds: float = float(os.getenv("FREEZE_DURATION_SECONDS", "5"))
     listen_host: str = os.getenv("YOUTUBE_SERVICE_HOST", "0.0.0.0")
     listen_port: int = int(os.getenv("YOUTUBE_SERVICE_PORT", "8003"))
 
@@ -63,9 +56,8 @@ class RelaySettings:
         return base
 
     def masked_output_url(self) -> str:
-        url = self.resolved_output_url()
         if not self.youtube_stream_key:
-            return url
+            return self.youtube_rtmp_url.rstrip("/")
         return f"{self.youtube_rtmp_url.rstrip('/')}/***"
 
 
@@ -73,13 +65,7 @@ class StartRequest(BaseModel):
     source_rtsp: str | None = None
     youtube_rtmp_url: str | None = None
     youtube_stream_key: str | None = None
-    slate_image_path: str | None = None
     output_fps: float | None = Field(default=None, gt=0)
-
-
-class InterruptRequest(BaseModel):
-    seconds: float = Field(default=5.0, ge=0.5, le=30.0)
-    image_path: str | None = None
 
 
 class YouTubeRelayService:
@@ -108,10 +94,9 @@ class YouTubeRelayService:
         self.latest_source_ts = 0.0
         self.latest_processed_frame: np.ndarray | None = None
         self.latest_processed_seq = 0
-        self.interrupt_until_monotonic = 0.0
-        self.interrupt_image_path: str | None = None
-        self.slate_cache_key: tuple[int, int, str] | None = None
-        self.slate_cache_frame: np.ndarray | None = None
+        self.freeze_frame: np.ndarray | None = None
+        self.freeze_until_monotonic = 0.0
+        self.freeze_updated_at = 0.0
         self.cap: cv2.VideoCapture | None = None
         self.ffmpeg_process: subprocess.Popen[bytes] | None = None
         self.capture_thread: threading.Thread | None = None
@@ -185,30 +170,37 @@ class YouTubeRelayService:
         log.info("Microservicio de YouTube detenido")
         return self.status()
 
-    def trigger_interrupt(
-        self, seconds: float | None = None, image_path: str | None = None
+    def set_freeze_frame(
+        self, image_bytes: bytes, content_type: str | None = None
     ) -> dict[str, Any]:
-        duration = seconds or self.settings.default_slate_seconds
-        resolved_path = self._resolve_image_path(image_path)
-        if resolved_path is not None and not resolved_path.exists():
-            raise HTTPException(
-                status_code=400,
-                detail=f"No existe la imagen solicitada: {resolved_path}",
-            )
+        if not image_bytes:
+            raise HTTPException(status_code=400, detail="No se ha enviado ninguna imagen")
+
+        np_buffer = np.frombuffer(image_bytes, dtype=np.uint8)
+        decoded = cv2.imdecode(np_buffer, cv2.IMREAD_COLOR)
+        normalized = self._normalize_frame(decoded)
+        if normalized is None:
+            raise HTTPException(status_code=400, detail="La imagen enviada no es valida")
 
         with self.lock:
-            self.interrupt_until_monotonic = time.monotonic() + duration
-            self.interrupt_image_path = str(resolved_path) if resolved_path else None
-            self.slate_cache_key = None
-            self.slate_cache_frame = None
+            self.freeze_frame = normalized
+            self.freeze_until_monotonic = (
+                time.monotonic() + self.settings.freeze_duration_seconds
+            )
+            self.freeze_updated_at = time.time()
 
-        log.info("Imagen estática activada durante %.1f segundos", duration)
+        log.info(
+            "Frame congelado recibido desde la web (%s, %sx%s)",
+            content_type or "application/octet-stream",
+            normalized.shape[1],
+            normalized.shape[0],
+        )
         return self.status()
 
     def status(self) -> dict[str, Any]:
         with self.lock:
             seconds_remaining = max(
-                0.0, self.interrupt_until_monotonic - time.monotonic()
+                0.0, self.freeze_until_monotonic - time.monotonic()
             )
             return {
                 "running": self.running,
@@ -226,8 +218,9 @@ class YouTubeRelayService:
                 "last_processed_duration_ms": round(
                     self.last_processed_duration_ms, 2
                 ),
-                "interrupt_active": seconds_remaining > 0,
-                "interrupt_seconds_remaining": round(seconds_remaining, 2),
+                "freeze_active": seconds_remaining > 0,
+                "freeze_seconds_remaining": round(seconds_remaining, 2),
+                "freeze_updated_at": self.freeze_updated_at,
                 "started_at": self.started_at,
                 "last_error": self.last_error,
             }
@@ -245,7 +238,7 @@ class YouTubeRelayService:
             if not success or frame is None:
                 consecutive_failures += 1
                 if consecutive_failures >= self.settings.max_failed_reads:
-                    log.warning("RTSP sin datos. Cerrando y reintentando conexión...")
+                    log.warning("RTSP sin datos. Cerrando y reintentando conexion...")
                     self._close_capture()
                     consecutive_failures = 0
                     time.sleep(self.settings.reconnect_delay_seconds)
@@ -310,8 +303,8 @@ class YouTubeRelayService:
                 time.sleep(0.05)
                 continue
 
-            duration_ms = (time.monotonic() - started_at) * 1000
             normalized = self._normalize_frame(processed_frame)
+            duration_ms = (time.monotonic() - started_at) * 1000
 
             with self.lock:
                 if normalized is not None:
@@ -335,8 +328,8 @@ class YouTubeRelayService:
                 fps = self.effective_fps if self.effective_fps > 0 else 30.0
                 source_frame = self.latest_source_frame
                 processed_frame = self.latest_processed_frame
-                interrupt_active = time.monotonic() < self.interrupt_until_monotonic
-                custom_interrupt_path = self.interrupt_image_path
+                freeze_frame = self.freeze_frame
+                freeze_active = time.monotonic() < self.freeze_until_monotonic
 
             if width <= 0 or height <= 0 or source_frame is None:
                 time.sleep(0.02)
@@ -346,22 +339,15 @@ class YouTubeRelayService:
                 time.sleep(1.0)
                 continue
 
-            if interrupt_active:
-                output_frame = self._get_slate_frame(
-                    width=width,
-                    height=height,
-                    image_path=custom_interrupt_path or self.settings.slate_image_path,
-                )
+            if freeze_active and freeze_frame is not None:
+                output_frame = cv2.resize(freeze_frame, (width, height))
             else:
                 output_frame = source_frame.copy()
                 if processed_frame is not None:
                     output_frame = self._compose_with_overlay(
                         base_frame=output_frame,
-                        processed_frame=processed_frame,
+                        overlay_frame=processed_frame,
                     )
-
-            if output_frame.shape[1] != width or output_frame.shape[0] != height:
-                output_frame = cv2.resize(output_frame, (width, height))
 
             if not self._write_to_ffmpeg(output_frame):
                 time.sleep(0.1)
@@ -422,8 +408,6 @@ class YouTubeRelayService:
         if current is not None and current.poll() is not None:
             self._stop_ffmpeg()
 
-        output_url = self.settings.resolved_output_url()
-        gop = max(int(round(fps)), 1)
         command = [
             "ffmpeg",
             "-hide_banner",
@@ -456,7 +440,7 @@ class YouTubeRelayService:
             "-pix_fmt",
             "yuv420p",
             "-g",
-            str(gop),
+            str(max(int(round(fps)), 1)),
             "-b:v",
             self.settings.video_bitrate,
             "-c:a",
@@ -467,7 +451,7 @@ class YouTubeRelayService:
             "44100",
             "-f",
             "flv",
-            output_url,
+            self.settings.resolved_output_url(),
         ]
 
         try:
@@ -518,7 +502,7 @@ class YouTubeRelayService:
             return False
 
         if process.poll() is not None:
-            self._remember_error("FFmpeg terminó de forma inesperada")
+            self._remember_error("FFmpeg termino de forma inesperada")
             self._stop_ffmpeg()
             return False
 
@@ -535,124 +519,40 @@ class YouTubeRelayService:
         return True
 
     def _compose_with_overlay(
-        self, base_frame: np.ndarray, processed_frame: np.ndarray
+        self, base_frame: np.ndarray, overlay_frame: np.ndarray
     ) -> np.ndarray:
         output = base_frame.copy()
-        overlay = self._normalize_frame(processed_frame)
+        overlay = self._normalize_frame(overlay_frame)
         if overlay is None:
             return output
 
         base_h, base_w = output.shape[:2]
-        target_w = max(160, int(base_w * self.settings.overlay_scale))
-        scale = target_w / max(overlay.shape[1], 1)
-        target_h = max(90, int(overlay.shape[0] * scale))
+        margin = max(self.settings.overlay_margin_px, 0)
+        max_w = max(1, base_w - margin * 2)
+        max_h = max(1, int(base_h * 0.35))
+        desired_w = max(1, int(base_w * self.settings.overlay_scale))
 
-        max_overlay_h = int(base_h * 0.35)
-        if target_h > max_overlay_h:
-            scale = max_overlay_h / max(overlay.shape[0], 1)
-            target_w = max(120, int(overlay.shape[1] * scale))
-            target_h = max(80, int(overlay.shape[0] * scale))
+        scale = min(
+            desired_w / max(overlay.shape[1], 1),
+            max_w / max(overlay.shape[1], 1),
+            max_h / max(overlay.shape[0], 1),
+        )
+        scale = max(scale, 0.01)
 
+        target_w = max(1, int(overlay.shape[1] * scale))
+        target_h = max(1, int(overlay.shape[0] * scale))
         overlay_resized = cv2.resize(overlay, (target_w, target_h))
 
-        padding = 10
-        title_h = 28
-        panel_w = target_w + padding * 2
-        panel_h = target_h + padding * 2 + title_h
-        x0 = min(self.settings.overlay_margin_px, max(base_w - panel_w, 0))
-        y0 = max(base_h - panel_h - self.settings.overlay_margin_px, 0)
-        x1 = min(x0 + panel_w, base_w)
-        y1 = min(y0 + panel_h, base_h)
-
-        cv2.rectangle(output, (x0, y0), (x1, y1), (18, 18, 18), thickness=-1)
-        cv2.rectangle(output, (x0, y0), (x1, y1), (59, 104, 64), thickness=2)
-        cv2.putText(
-            output,
-            "Procesado",
-            (x0 + padding, y0 + 20),
-            cv2.FONT_HERSHEY_SIMPLEX,
-            0.6,
-            (230, 230, 230),
-            2,
-            cv2.LINE_AA,
-        )
-
-        roi_y0 = y0 + title_h + padding
-        roi_y1 = roi_y0 + target_h
-        roi_x0 = x0 + padding
-        roi_x1 = roi_x0 + target_w
-        output[roi_y0:roi_y1, roi_x0:roi_x1] = overlay_resized
+        x0 = max(min(margin, base_w - target_w), 0)
+        y0 = max(base_h - target_h - margin, 0)
+        x1 = min(x0 + target_w, base_w)
+        y1 = min(y0 + target_h, base_h)
+        overlay_crop = overlay_resized[: y1 - y0, : x1 - x0]
+        output[y0:y1, x0:x1] = overlay_crop
         return output
 
-    def _get_slate_frame(self, width: int, height: int, image_path: str) -> np.ndarray:
-        key = (width, height, image_path)
-        with self.lock:
-            if self.slate_cache_key == key and self.slate_cache_frame is not None:
-                return self.slate_cache_frame.copy()
-
-        slate = self._build_slate_frame(width=width, height=height, image_path=image_path)
-
-        with self.lock:
-            self.slate_cache_key = key
-            self.slate_cache_frame = slate
-
-        return slate.copy()
-
-    def _build_slate_frame(self, width: int, height: int, image_path: str) -> np.ndarray:
-        background = np.full((height, width, 3), 12, dtype=np.uint8)
-        cv2.putText(
-            background,
-            "Emision temporal",
-            (40, 70),
-            cv2.FONT_HERSHEY_SIMPLEX,
-            1.2,
-            (240, 240, 240),
-            3,
-            cv2.LINE_AA,
-        )
-
-        image = cv2.imread(image_path, cv2.IMREAD_UNCHANGED)
-        if image is None:
-            cv2.putText(
-                background,
-                "Imagen no disponible",
-                (40, height // 2),
-                cv2.FONT_HERSHEY_SIMPLEX,
-                1.0,
-                (220, 220, 220),
-                2,
-                cv2.LINE_AA,
-            )
-            return background
-
-        image_bgr = self._to_bgr(image)
-        scale = min((width * 0.6) / image_bgr.shape[1], (height * 0.6) / image_bgr.shape[0])
-        scale = max(scale, 0.1)
-        target_w = max(1, int(image_bgr.shape[1] * scale))
-        target_h = max(1, int(image_bgr.shape[0] * scale))
-        resized = cv2.resize(image_bgr, (target_w, target_h))
-
-        x0 = (width - target_w) // 2
-        y0 = (height - target_h) // 2
-        y1 = y0 + target_h
-        x1 = x0 + target_w
-
-        has_alpha = image.ndim == 3 and image.shape[2] == 4
-        if has_alpha:
-            alpha = cv2.resize(image[:, :, 3], (target_w, target_h)).astype(np.float32) / 255.0
-            alpha = alpha[:, :, None]
-            roi = background[y0:y1, x0:x1].astype(np.float32)
-            blended = resized.astype(np.float32) * alpha + roi * (1.0 - alpha)
-            background[y0:y1, x0:x1] = blended.astype(np.uint8)
-        else:
-            background[y0:y1, x0:x1] = resized
-
-        return background
-
     def _normalize_frame(self, frame: np.ndarray | None) -> np.ndarray | None:
-        if frame is None:
-            return None
-        if not isinstance(frame, np.ndarray):
+        if frame is None or not isinstance(frame, np.ndarray):
             return None
         if frame.ndim == 2:
             return cv2.cvtColor(frame, cv2.COLOR_GRAY2BGR)
@@ -663,21 +563,6 @@ class YouTubeRelayService:
         if frame.shape[2] == 3:
             return frame
         return None
-
-    def _to_bgr(self, frame: np.ndarray) -> np.ndarray:
-        if frame.ndim == 2:
-            return cv2.cvtColor(frame, cv2.COLOR_GRAY2BGR)
-        if frame.shape[2] == 4:
-            return cv2.cvtColor(frame, cv2.COLOR_BGRA2BGR)
-        return frame
-
-    def _resolve_image_path(self, image_path: str | None) -> Path | None:
-        if not image_path:
-            return None
-        candidate = Path(image_path)
-        if candidate.is_absolute():
-            return candidate
-        return (BASE_DIR / candidate).resolve()
 
     def _remember_error(self, message: str) -> None:
         with self.lock:
@@ -725,13 +610,12 @@ def stop_relay() -> dict[str, Any]:
     return relay_service.stop()
 
 
-@app.post("/interrupt")
-def interrupt_stream(request: InterruptRequest | None = None) -> dict[str, Any]:
-    if request is None:
-        return relay_service.trigger_interrupt()
-    return relay_service.trigger_interrupt(
-        seconds=request.seconds,
-        image_path=request.image_path,
+@app.post("/freeze-frame")
+async def set_freeze_frame(request: Request) -> dict[str, Any]:
+    image_bytes = await request.body()
+    return relay_service.set_freeze_frame(
+        image_bytes=image_bytes,
+        content_type=request.headers.get("content-type"),
     )
 
 

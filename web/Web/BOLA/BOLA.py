@@ -41,9 +41,9 @@ def header():
             size="3",
         ),
         rx.button(
-            "Imagen YouTube 5s",
-            on_click=VideoState.mostrar_imagen_youtube,
-            color_scheme="amber",
+            "Iniciar YouTube",
+            on_click=VideoState.iniciar_streaming_youtube,
+            color_scheme="grass",
             variant="solid",
             radius="full",
             size="3",
@@ -109,6 +109,16 @@ def reproductor():
                         callback=VideoState.capturar_frame,
                     ),
                     size="3",
+                ),
+                rx.cond(
+                    VideoState.frame_listo_para_enviar,
+                    rx.button(
+                        "Enviar frame",
+                        on_click=VideoState.enviar_frame_youtube,
+                        size="3",
+                        color_scheme="amber",
+                        variant="solid",
+                    ),
                 ),
                 # Mostrar el frame capturado
                 rx.cond(
