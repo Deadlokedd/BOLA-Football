@@ -11,12 +11,12 @@ source venv/bin/activate
 ## Uso
 ### CLI
 ```bash
-python3.10 -m src.main
+python -m src.main
 ```
 
 Para ejecutar el flujo sin aplicar corrección de lente:
 ```bash
-python3.10 -m src.main --nlc
+python -m src.main --nlc
 ```
 
 ## Estructura

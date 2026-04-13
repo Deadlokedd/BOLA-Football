@@ -38,6 +38,10 @@ _COLOR_DEFENDER = COLOR_BLUE
 _COLOR_KEY_DEFENDER = PALETTE.accent_yellow
 _COLOR_OFFSIDE = COLOR_RED
 _COLOR_ONSIDE = PALETTE.accent_green
+_BIRDS_EYE_OFFSIDE_LINE_THICKNESS = 5
+_BIRDS_EYE_PLAYER_RADIUS = 8
+_BIRDS_EYE_KEY_DEFENDER_RADIUS = 10
+_BIRDS_EYE_KEY_RING_GAP = 6
 
 
 def draw_frame(
@@ -195,14 +199,15 @@ def draw_birds_eye(
             (col_line, margin),
             (col_line, canvas_height - margin),
             _COLOR_OFFSIDE,
-            2,
+            _BIRDS_EYE_OFFSIDE_LINE_THICKNESS,
             cv2.LINE_AA,
         )
         _draw_state_tag(
             canvas,
-            (col_line + 4, margin + 18),
+            (col_line + 8, margin + 22),
             True,
             onside_color=_COLOR_ONSIDE,
+            emphasis="large",
         )
 
     for player in players:
@@ -227,20 +232,28 @@ def draw_birds_eye(
             margin,
             canvas_height,
         )
-        radius = 7 if is_key_defender else 5
+        radius = _BIRDS_EYE_KEY_DEFENDER_RADIUS if is_key_defender else _BIRDS_EYE_PLAYER_RADIUS
         cv2.circle(canvas, (col, row), radius, color, -1)
-        cv2.circle(canvas, (col, row), radius, (0, 0, 0), 1)
+        cv2.circle(canvas, (col, row), radius, (0, 0, 0), 2, cv2.LINE_AA)
         if is_key_defender:
-            cv2.circle(canvas, (col, row), radius + 4, _COLOR_KEY_DEFENDER, 1)
+            cv2.circle(
+                canvas,
+                (col, row),
+                radius + _BIRDS_EYE_KEY_RING_GAP,
+                _COLOR_KEY_DEFENDER,
+                2,
+                cv2.LINE_AA,
+            )
 
         if labels_active and label == settings.ATTACKING_TEAM_LABEL:
             attacker_state = attackers.get(player.index)
             if attacker_state is not None:
                 _draw_state_tag(
                     canvas,
-                    (col + 10, row - 8),
+                    (col + radius + 6, row - radius - 2),
                     attacker_state.is_offside,
                     onside_color=_COLOR_ONSIDE,
+                    emphasis="large",
                 )
 
     return canvas
@@ -551,14 +564,21 @@ def _draw_state_tag(
     anchor: tuple[int, int],
     is_offside: bool,
     onside_color: tuple[int, int, int],
+    *,
+    emphasis: str = "default",
 ) -> None:
     tag = "OFF" if is_offside else "ON"
     background = _COLOR_OFFSIDE if is_offside else onside_color
     theme = render_theme_for_canvas(canvas)
-    font_px = theme.font_px(15 if is_offside else 13)
+    if emphasis == "large":
+        font_px = theme.font_px(18 if is_offside else 16)
+        pad_x = theme.px(10 if is_offside else 8)
+        pad_y = theme.px(6 if is_offside else 5)
+    else:
+        font_px = theme.font_px(15 if is_offside else 13)
+        pad_x = theme.px(8 if is_offside else 6)
+        pad_y = theme.px(5 if is_offside else 4)
     text_width, text_height = measure_raster_text(tag, font_px=font_px, weight="bold")
-    pad_x = theme.px(8 if is_offside else 6)
-    pad_y = theme.px(5 if is_offside else 4)
     x0 = anchor[0]
     y0 = max(theme.px(8), anchor[1] - text_height - pad_y * 2)
     draw_panel(

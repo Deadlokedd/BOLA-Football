@@ -18,6 +18,7 @@ from ..domain.calibration import (
 from ..domain.models import PitchPair, pitch_pairs_to_arrays
 from .style import (
     COLOR_BG,
+    COLOR_RED,
     COLOR_WHITE,
     draw_controls_bar,
     draw_panel,
@@ -31,6 +32,7 @@ _PITCH_REFERENCE_SCALE = 8
 _MIN_CALIBRATION_POINTS = 4
 _CONFIRMED_POINT_COLOR = (0, 255, 0)
 _PENDING_POINT_COLOR = (0, 140, 255)
+_SELECTED_POINT_COLOR = COLOR_RED
 _REPROJECTED_POINT_COLOR = (0, 0, 255)
 _ERROR_LINE_COLOR = (160, 160, 160)
 _WARNING_PANEL_COLOR = (0, 255, 255)
@@ -52,7 +54,8 @@ def _selection_color(
     current_click_id: int | None,
     selected_point_id: int | None,
 ) -> tuple[int, int, int]:
-    del selected_point_id
+    if point_id == selected_point_id:
+        return _SELECTED_POINT_COLOR
     if point_id in confirmed_ids:
         return _CONFIRMED_POINT_COLOR
     if point_id == current_click_id:

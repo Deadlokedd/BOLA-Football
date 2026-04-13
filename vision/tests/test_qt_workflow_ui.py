@@ -16,9 +16,18 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from src.app.session import CalibrationReview
 from src.domain import settings
 from src.domain.models import FrameProcessingResult, PitchPair, PlayerProjection
+from src.rendering.debug_visualization import (
+    _COLOR_ATTACKER_DEBUG,
+    _COLOR_DEFENDER_DEBUG,
+)
 from src.services.team_color_classifier import UniformClusterResult
 from src.ui.pitch_calibration import draw_reference_pitch
-from src.ui.qt.window import WorkflowWindow, _pitch_reference_positions
+from src.ui.qt.window import (
+    WorkflowWindow,
+    _cluster_qcolor,
+    _cluster_role_icon,
+    _pitch_reference_positions,
+)
 from src.ui.style import resolve_font_path
 
 
@@ -167,6 +176,42 @@ def test_calibration_page_blocks_continue_without_pairs(qtbot) -> None:
     window._start_from_scratch()
     assert window.current_index == 1
     assert not window.next_button.isEnabled()
+
+
+def test_results_page_keeps_birds_eye_in_right_column(qtbot) -> None:
+    window = WorkflowWindow(DummySession())
+    qtbot.addWidget(window)
+    results_page = window.pages[3]
+
+    assert [results_page.tabs.tabText(index) for index in range(results_page.tabs.count())] == [
+        "Frame anotado",
+        "Team clusters",
+        "Plano homografía",
+    ]
+    assert results_page.views["birds"] is results_page.birds_view
+    assert results_page.birds_label.text() == "Bird's-eye"
+    assert results_page.main_layout.itemAt(0).widget() is results_page.tabs
+    assert results_page.sidebar_layout.itemAt(0).widget() is results_page.birds_label
+    assert results_page.sidebar_layout.itemAt(1).widget() is results_page.birds_view
+
+
+def test_attacking_cluster_selection_uses_team_cluster_visuals() -> None:
+    attacker_color = _cluster_qcolor(1, 1)
+    defender_color = _cluster_qcolor(0, 1)
+
+    assert (attacker_color.red(), attacker_color.green(), attacker_color.blue()) == (
+        _COLOR_ATTACKER_DEBUG[2],
+        _COLOR_ATTACKER_DEBUG[1],
+        _COLOR_ATTACKER_DEBUG[0],
+    )
+    assert (defender_color.red(), defender_color.green(), defender_color.blue()) == (
+        _COLOR_DEFENDER_DEBUG[2],
+        _COLOR_DEFENDER_DEBUG[1],
+        _COLOR_DEFENDER_DEBUG[0],
+    )
+    assert _cluster_role_icon(1, 1) == "attacker"
+    assert _cluster_role_icon(0, 1) == "defender"
+    assert _cluster_role_icon(0, None) is None
 
 
 def test_labeling_cursor_only_activates_over_players_when_tool_is_selected(qtbot) -> None:
@@ -402,16 +447,36 @@ def test_labeling_page_shows_mode_buttons_and_status_table(qtbot) -> None:
     assert labeling_page.role_delete_button.text() == "🗑"
     assert labeling_page.active_role is None
     assert "Guía de uso" in labeling_page.guide_label.text()
+    assert "Usa <b>GK</b>" in labeling_page.guide_label.text()
+    assert "Usa <b>A/D</b>" in labeling_page.guide_label.text()
+    assert "Siguiente paso" in labeling_page.status_label.text()
     assert labeling_page.status_table.item(0, 0).text() == "Portero (defensor)"
     assert labeling_page.status_table.item(1, 0).text() == "Árbitro"
     assert labeling_page.status_table.item(2, 0).text() == "Ataque"
     assert labeling_page.status_table.item(3, 0).text() == "Defensa"
     assert labeling_page.status_table.item(0, 1).text() == "sin asignar"
-    assert labeling_page.status_table.width() < 380
+    assert labeling_page.status_table.width() >= 310
     assert not labeling_page.attack_button.isHidden()
     assert not labeling_page.attack_button.isEnabled()
     assert labeling_page.goalkeeper_skip_button.isHidden()
     assert labeling_page.referee_skip_button.isHidden()
+
+
+def test_labeling_status_text_changes_with_active_role_and_pending_player(qtbot) -> None:
+    window = WorkflowWindow(DummySession(cached_pitch_pairs=None))
+    qtbot.addWidget(window)
+    labeling_page = window.pages[2]
+    labeling_page.on_enter()
+
+    labeling_page._select_role_mode("goalkeeper")
+    assert "Rol activo" in labeling_page.status_label.text()
+    assert "portero defensor" in labeling_page.status_label.text()
+    assert "Guía de uso" in labeling_page.guide_label.text()
+
+    labeling_page._on_image_clicked(30.0, 40.0)
+    assert "Asignación pendiente" in labeling_page.status_label.text()
+    assert "Portero" in labeling_page.status_label.text()
+    assert "J0" in labeling_page.status_label.text()
 
 
 def test_labeling_roles_require_confirmation_and_can_be_deleted(qtbot) -> None:

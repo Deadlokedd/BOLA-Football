@@ -44,6 +44,16 @@ from ...app.session import CalibrationReview, WorkflowSession
 from ...domain.calibration import calculate_homography
 from ...domain import settings
 from ...domain.models import PitchPair, PlayerProjection
+from ...rendering.debug_visualization import (
+    _COLOR_ATTACKER_DEBUG as _TEAM_CLUSTER_ATTACKER_COLOR,
+    _COLOR_BADGE_BG as _TEAM_CLUSTER_BADGE_BG,
+    _COLOR_BADGE_ICON as _TEAM_CLUSTER_BADGE_ICON,
+    _COLOR_DEFENDER_DEBUG as _TEAM_CLUSTER_DEFENDER_COLOR,
+    _ROLE_BADGE_GAP as _TEAM_CLUSTER_ROLE_BADGE_GAP,
+    _ROLE_BADGE_SIZE as _TEAM_CLUSTER_ROLE_BADGE_SIZE,
+    _draw_shield_icon as _draw_team_cluster_shield_icon,
+    _draw_sword_icon as _draw_team_cluster_sword_icon,
+)
 from ...services.team_color_classifier import UniformClusterResult
 from ..pitch_calibration import (
     draw_reference_pitch,
@@ -71,6 +81,7 @@ from .widgets import (
     ImageGraphicsView,
     IndeterminateProgressBar,
     InteractiveButton,
+    numpy_to_qpixmap,
     StepperWidget,
     qcolor_from_bgr,
     set_button_variant,
@@ -94,6 +105,8 @@ _TEAM_CLUSTER_COLORS = (
     QColor(222, 171, 38),
     QColor(154, 72, 255),
 )
+_LABELING_STATUS_COLUMN_MIN_WIDTHS = (170, 132)
+_LABELING_STATUS_COLUMN_PADDING = (36, 30)
 _OTHER_COLOR = qcolor_from_bgr(PALETTE.border)
 _UNSELECTED_COLOR = qcolor_from_bgr(PALETTE.text_muted)
 _PLAYER_HIGHLIGHT_COLOR = QColor(255, 255, 255)
@@ -129,9 +142,91 @@ class LabelingHistorySnapshot:
     pending_player_index: int | None
 
 
-def _cluster_qcolor(cluster_id: int, attacking_cluster_id: int) -> QColor:
-    _ = attacking_cluster_id
-    return QColor(_TEAM_CLUSTER_COLORS[int(cluster_id) % len(_TEAM_CLUSTER_COLORS)])
+def _cluster_qcolor(cluster_id: int, attacking_cluster_id: int | None) -> QColor:
+    if attacking_cluster_id is None:
+        return QColor(_TEAM_CLUSTER_COLORS[int(cluster_id) % len(_TEAM_CLUSTER_COLORS)])
+    if int(cluster_id) == int(attacking_cluster_id):
+        return qcolor_from_bgr(_TEAM_CLUSTER_ATTACKER_COLOR)
+    return qcolor_from_bgr(_TEAM_CLUSTER_DEFENDER_COLOR)
+
+
+def _cluster_role_icon(cluster_id: int, attacking_cluster_id: int | None) -> str | None:
+    if attacking_cluster_id is None:
+        return None
+    return "attacker" if int(cluster_id) == int(attacking_cluster_id) else "defender"
+
+
+def _cluster_fill_alpha(cluster_id: int, attacking_cluster_id: int | None) -> int:
+    if attacking_cluster_id is None:
+        return 45
+    return 58 if int(cluster_id) == int(attacking_cluster_id) else 48
+
+
+def _draw_role_badge_qt(
+    painter: QPainter,
+    box: tuple[int, int, int, int],
+    role: str | None,
+    accent_color: QColor,
+    *,
+    image_size: tuple[int, int],
+) -> None:
+    if role is None:
+        return
+
+    x0, y0, x1, y1 = box
+    image_width, image_height = image_size
+    badge_size = _TEAM_CLUSTER_ROLE_BADGE_SIZE
+    candidates = (
+        (x1 - badge_size, y1 + _TEAM_CLUSTER_ROLE_BADGE_GAP),
+        (x0, y1 + _TEAM_CLUSTER_ROLE_BADGE_GAP),
+    )
+    left = max(0, min(x1 - badge_size, image_width - badge_size - 1))
+    top = max(0, min(y1 + _TEAM_CLUSTER_ROLE_BADGE_GAP, image_height - badge_size - 1))
+    for candidate_left, candidate_top in candidates:
+        if (
+            0 <= candidate_left
+            and candidate_left + badge_size <= image_width
+            and 0 <= candidate_top
+            and candidate_top + badge_size <= image_height
+        ):
+            left, top = candidate_left, candidate_top
+            break
+
+    accent_bgr = (accent_color.blue(), accent_color.green(), accent_color.red())
+    badge = np.zeros((badge_size, badge_size, 3), dtype=np.uint8)
+    cv2.rectangle(
+        badge,
+        (0, 0),
+        (badge_size - 1, badge_size - 1),
+        _TEAM_CLUSTER_BADGE_BG,
+        -1,
+    )
+    cv2.rectangle(
+        badge,
+        (0, 0),
+        (badge_size - 1, badge_size - 1),
+        accent_bgr,
+        1,
+        cv2.LINE_AA,
+    )
+    center = (badge_size // 2, badge_size // 2)
+    if role == "attacker":
+        _draw_team_cluster_sword_icon(
+            badge,
+            center,
+            size=10,
+            color=_TEAM_CLUSTER_BADGE_ICON,
+            outline=accent_bgr,
+        )
+    elif role == "defender":
+        _draw_team_cluster_shield_icon(
+            badge,
+            center,
+            size=10,
+            color=_TEAM_CLUSTER_BADGE_ICON,
+            outline=accent_bgr,
+        )
+    painter.drawPixmap(left, top, numpy_to_qpixmap(badge))
 
 
 def _display_data_path(path_value: str | os.PathLike[str] | None) -> str:
@@ -1413,6 +1508,14 @@ class ProcessingTransitionDialog(QDialog):
 
 
 class LabelingPage(WorkflowPage):
+    _GUIDE_HTML = (
+        "<b>Guía de uso</b><br>"
+        "• Usa <b>GK</b> para asignar el portero defensor.<br>"
+        "• Usa <b>R</b> para asignar el árbitro o <b>→</b> para omitirlo.<br>"
+        "• Usa <b>A/D</b> para escoger el equipo atacante cuando los roles estén resueltos.<br>"
+        "• Usa <b>↶</b> para deshacer y <b>🗑</b> para borrar el rol del jugador seleccionado."
+    )
+
     def __init__(self, session: WorkflowSession) -> None:
         super().__init__(
             session,
@@ -1490,7 +1593,13 @@ class LabelingPage(WorkflowPage):
         self.guide_label = QLabel()
         self.guide_label.setWordWrap(True)
         self.guide_label.setTextFormat(Qt.TextFormat.RichText)
+        self.guide_label.setText(self._GUIDE_HTML)
         self.sidebar_layout.addWidget(self.guide_label)
+
+        self.status_label = QLabel()
+        self.status_label.setWordWrap(True)
+        self.status_label.setTextFormat(Qt.TextFormat.RichText)
+        self.sidebar_layout.addWidget(self.status_label)
 
         self.status_table = QTableWidget(4, 2)
         self.status_table.setHorizontalHeaderLabels(["Rol", "Estado"])
@@ -1501,8 +1610,8 @@ class LabelingPage(WorkflowPage):
         self.status_table.setAlternatingRowColors(True)
         self.status_table.verticalHeader().setVisible(False)
         self.status_table.horizontalHeader().setDefaultAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.status_table.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.ResizeToContents)
-        self.status_table.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
+        self.status_table.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.Fixed)
+        self.status_table.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeMode.Fixed)
         self.status_table.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
         self.sidebar_layout.addWidget(self.status_table, 0, Qt.AlignmentFlag.AlignLeft)
 
@@ -1788,34 +1897,7 @@ class LabelingPage(WorkflowPage):
         self.stateChanged.emit()
 
     def _refresh_sidebar(self) -> None:
-        if self.phase == "roles":
-            if self.active_role == "goalkeeper":
-                guide_text = (
-                    "<b>Guía de uso</b><br>"
-                    "GK activo. Haz click sobre el portero defensor y confirma con el tick, o pulsa → para omitir este rol."
-                )
-            elif self.active_role == "referee":
-                guide_text = (
-                    "<b>Guía de uso</b><br>"
-                    "R activo. Haz click sobre el árbitro y confirma con el tick, o pulsa → para omitir este rol."
-                )
-            elif self._all_special_roles_resolved():
-                guide_text = (
-                    "<b>Guía de uso</b><br>"
-                    "Roles listos. Pulsa A/D para mostrar los equipos y después haz click sobre un jugador atacante."
-                )
-            else:
-                guide_text = (
-                    "<b>Guía de uso</b><br>"
-                    "Pulsa GK o R para activar el rol y después selecciona un jugador. "
-                    "Usa ↶ para deshacer y 🗑 para borrar el rol del jugador seleccionado."
-                )
-        else:
-            guide_text = (
-                "<b>Guía de uso</b><br>"
-                "Haz click sobre un jugador del equipo atacante para fijar automáticamente Ataque y Defensa."
-            )
-        self.guide_label.setText(guide_text)
+        self.guide_label.setText(self._GUIDE_HTML)
 
         self.goalkeeper_button.setEnabled(True)
         self.referee_button.setEnabled(True)
@@ -1861,6 +1943,75 @@ class LabelingPage(WorkflowPage):
         self.role_delete_button.setVisible(assigned_role is not None)
         self.role_delete_button.setEnabled(assigned_role is not None)
 
+        if self.pending_role is not None and self.pending_player_index is not None:
+            status_text = (
+                f"<b>Asignación pendiente</b><br>{self._player_badge_html(self.pending_player_index)}<br>"
+                f"Confirma si corresponde a <b>{_ROLE_LABELS[self.pending_role]}</b> "
+                "o cancela con la ✕."
+            )
+        elif self.phase == "roles" and self.active_role == "goalkeeper":
+            status_text = (
+                "<b>Rol activo</b><br>"
+                "Haz click sobre el <b>portero defensor</b> y confirma con el tick, "
+                "o pulsa <b>→</b> para omitirlo."
+            )
+        elif self.phase == "roles" and self.active_role == "referee":
+            status_text = (
+                "<b>Rol activo</b><br>"
+                "Haz click sobre el <b>árbitro</b> y confirma con el tick, "
+                "o pulsa <b>→</b> para omitirlo."
+            )
+        elif self.phase == "attacking" and self.attacking_cluster_id is None:
+            if self.selected_player_index is not None and self.cluster_result is not None:
+                cluster_id = self.cluster_result.cluster_by_player.get(self.selected_player_index)
+                if cluster_id is None:
+                    status_text = (
+                        f"<b>Jugador seleccionado</b><br>{self._player_badge_html(self.selected_player_index)}<br>"
+                        "No forma parte de los clusters de equipo. Elige otro jugador."
+                    )
+                else:
+                    status_text = (
+                        f"<b>Jugador seleccionado</b><br>{self._player_badge_html(self.selected_player_index)}<br>"
+                        "Ese jugador se usará para fijar automáticamente Ataque y Defensa."
+                    )
+            else:
+                status_text = (
+                    "<b>Elegir equipos</b><br>"
+                    "Haz click sobre un jugador del <b>equipo atacante</b> para colorear "
+                    "automáticamente ataque y defensa."
+                )
+        elif self.phase == "attacking" and self.attacking_cluster_id is not None:
+            team_text = "Ataque en rojo con espada y defensa en azul con escudo."
+            if self.selected_player_index is not None:
+                status_text = (
+                    f"<b>Equipos fijados</b><br>{self._player_badge_html(self.selected_player_index)}<br>"
+                    f"{team_text}"
+                )
+            else:
+                status_text = f"<b>Equipos fijados</b><br>{team_text}"
+        elif assigned_role is not None and self.selected_player_index is not None:
+            status_text = (
+                f"<b>Jugador seleccionado</b><br>{self._player_badge_html(self.selected_player_index)}<br>"
+                f"Asignado como <b>{_ROLE_LABELS[assigned_role]}</b>. "
+                "Puedes eliminar ese rol con <b>🗑</b>."
+            )
+        elif self._all_special_roles_resolved():
+            status_text = (
+                "<b>Roles listos</b><br>"
+                "Pulsa <b>A/D</b> para mostrar los equipos y escoger el atacante."
+            )
+        elif self.selected_player_index is not None:
+            status_text = (
+                f"<b>Jugador seleccionado</b><br>{self._player_badge_html(self.selected_player_index)}<br>"
+                "Activa <b>GK</b> o <b>R</b> para asignarle un rol."
+            )
+        else:
+            status_text = (
+                "<b>Siguiente paso</b><br>"
+                "Activa <b>GK</b> o <b>R</b> y luego selecciona un jugador para empezar."
+            )
+        self.status_label.setText(status_text)
+
         status_rows = [
             ("Portero (defensor)", self._role_state_text("goalkeeper")),
             ("Árbitro", self._role_state_text("referee")),
@@ -1891,9 +2042,11 @@ class LabelingPage(WorkflowPage):
     def _resize_status_table(self) -> None:
         self.status_table.resizeColumnsToContents()
         for column_index in range(self.status_table.columnCount()):
+            minimum_width = _LABELING_STATUS_COLUMN_MIN_WIDTHS[column_index]
+            padding = _LABELING_STATUS_COLUMN_PADDING[column_index]
             self.status_table.setColumnWidth(
                 column_index,
-                self.status_table.columnWidth(column_index) + 20,
+                max(minimum_width, self.status_table.columnWidth(column_index) + padding),
             )
         self.status_table.resizeRowsToContents()
         total_width = (
@@ -1928,6 +2081,16 @@ class LabelingPage(WorkflowPage):
         if self.cluster_result is None or self.attacking_cluster_id is None:
             return "sin asignar"
         return "asignado"
+
+    def _player_badge_html(self, player_index: int) -> str:
+        border = qcolor_from_bgr(PALETTE.accent_blue).name()
+        fill = qcolor_from_bgr(COLOR_BLUE_SOFT).name()
+        text = qcolor_from_bgr(PALETTE.accent_blue).name()
+        return (
+            f"<span style='display:inline-block; border:1px solid {border}; "
+            f"background:{fill}; color:{text}; padding:2px 7px; font-weight:700;'>"
+            f"J{player_index}</span>"
+        )
 
     def _draw_overlay(self, painter: QPainter) -> None:
         result = self.session.frame_result
@@ -1988,13 +2151,20 @@ class LabelingPage(WorkflowPage):
                 painter.setPen(outline_pen)
                 painter.drawRect(x0, y0, x1 - x0, y1 - y0)
                 continue
-            color = _cluster_qcolor(cluster_id, self.attacking_cluster_id or 0)
+            color = _cluster_qcolor(cluster_id, self.attacking_cluster_id)
             fill = QColor(color)
-            fill.setAlpha(45)
+            fill.setAlpha(_cluster_fill_alpha(cluster_id, self.attacking_cluster_id))
             painter.fillRect(x0, y0, x1 - x0, y1 - y0, fill)
-            outline_pen = QPen(color, 4.8 if is_selected else 3.0)
+            outline_pen = QPen(color, 5.0 if is_selected else 3.4)
             painter.setPen(outline_pen)
             painter.drawRect(x0, y0, x1 - x0, y1 - y0)
+            _draw_role_badge_qt(
+                painter,
+                (x0, y0, x1, y1),
+                _cluster_role_icon(cluster_id, self.attacking_cluster_id),
+                color,
+                image_size=(result.frame.shape[1], result.frame.shape[0]),
+            )
 
         if self.pending_role is not None and self.pending_player_index is not None:
             pending_player = next(
@@ -2063,7 +2233,6 @@ class ResultsPage(WorkflowPage):
         self.views: dict[str, ImageGraphicsView] = {}
         for key, label in (
             ("annotated", "Frame anotado"),
-            ("birds", "Bird's-eye"),
             ("team", "Team clusters"),
             ("homography", "Plano homografía"),
         ):
@@ -2073,6 +2242,14 @@ class ResultsPage(WorkflowPage):
             self.tabs.addTab(view, label)
         self.tabs.setDocumentMode(True)
         self.main_layout.addWidget(self.tabs, 1)
+
+        self.birds_label = QLabel("Bird's-eye")
+        self.birds_label.setStyleSheet("font-weight: 700;")
+        self.birds_view = ImageGraphicsView()
+        self.birds_view.setMinimumHeight(240)
+        self.views["birds"] = self.birds_view
+        self.sidebar_layout.addWidget(self.birds_label)
+        self.sidebar_layout.addWidget(self.birds_view, 1)
 
         self.progress = IndeterminateProgressBar()
         self.progress.setMinimumWidth(220)
@@ -2107,7 +2284,7 @@ class ResultsPage(WorkflowPage):
         self.ready = True
         self.progress.set_complete()
         self.views["annotated"].set_image(self.session.annotated_frame)
-        self.views["birds"].set_image(self.session.birds_eye)
+        self.birds_view.set_image(self.session.birds_eye)
         self.views["team"].set_image(self.session.debug_images.get("teams_cluster.jpg"))
         self.views["homography"].set_image(self.session.debug_images.get("homography_plane.jpg"))
         decision = self.session.offside_decision

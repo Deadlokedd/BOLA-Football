@@ -11,7 +11,7 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from src.domain import settings
-from src.domain.models import OffsideDecision, PitchPair, PlayerProjection
+from src.domain.models import AttackerState, OffsideDecision, PitchPair, PlayerProjection
 from src.rendering.debug_visualization import (
     _draw_projected_point_run,
     _projected_points_are_continuous,
@@ -20,7 +20,13 @@ from src.rendering.debug_visualization import (
     draw_projection_debug_pitch,
     draw_projection_debug_frame,
 )
-from src.rendering.visualization import _player_ground_ring_on_frame, draw_frame
+from src.rendering.visualization import (
+    _draw_state_tag,
+    _pitch_to_canvas,
+    _player_ground_ring_on_frame,
+    draw_birds_eye,
+    draw_frame,
+)
 from src.ui.style import COLOR_BLUE
 
 
@@ -238,6 +244,53 @@ class DebugVisualizationTest(unittest.TestCase):
 
         self.assertEqual(tuple(int(value) for value in canvas[40, 40]), COLOR_BLUE)
         self.assertEqual(tuple(int(value) for value in canvas[35, 40]), (255, 255, 255))
+
+    def test_large_state_tag_variant_paints_more_pixels(self) -> None:
+        standard = np.full((120, 160, 3), 255, dtype=np.uint8)
+        large = np.full((120, 160, 3), 255, dtype=np.uint8)
+
+        _draw_state_tag(standard, (40, 80), True, onside_color=(20, 150, 20))
+        _draw_state_tag(large, (40, 80), True, onside_color=(20, 150, 20), emphasis="large")
+
+        standard_nonwhite = int(np.count_nonzero(np.any(standard != 255, axis=2)))
+        large_nonwhite = int(np.count_nonzero(np.any(large != 255, axis=2)))
+        self.assertGreater(large_nonwhite, standard_nonwhite)
+
+    def test_draw_birds_eye_emphasizes_offside_line_and_player_markers(self) -> None:
+        defender = _player(0, (20, 30, 70, 160))
+        defender.projected_keypoints = {"left_heel": np.array((22.0, 20.0), dtype=np.float32)}
+        attacker = _player(1, (120, 35, 180, 170))
+        attacker.projected_keypoints = {"left_heel": np.array((30.0, 20.0), dtype=np.float32)}
+
+        canvas = draw_birds_eye(
+            [defender, attacker],
+            labels=[settings.DEFENDING_TEAM_LABEL, settings.ATTACKING_TEAM_LABEL],
+            offside_decision=OffsideDecision(
+                offside_x=40.0,
+                last_defender_index=0,
+                attackers={1: AttackerState(is_offside=True)},
+            ),
+        )
+
+        line_col, _ = _pitch_to_canvas(
+            np.array((40.0, 0.0), dtype=np.float32),
+            10.0,
+            40,
+            canvas.shape[0],
+        )
+        self.assertGreater(int(canvas[55, line_col - 2].sum()), 0)
+        self.assertGreater(int(canvas[55, line_col + 2].sum()), 0)
+
+        attacker_col, attacker_row = _pitch_to_canvas(
+            np.array((30.0, 20.0), dtype=np.float32),
+            10.0,
+            40,
+            canvas.shape[0],
+        )
+        self.assertNotEqual(
+            tuple(int(value) for value in canvas[attacker_row, attacker_col + 7]),
+            (255, 255, 255),
+        )
 
 
 if __name__ == "__main__":
