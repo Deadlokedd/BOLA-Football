@@ -166,6 +166,108 @@ class FrameProcessingResult:
     players: list[PlayerProjection]
 
 
+@dataclass(slots=True)
+class TeamColorProfile:
+    """Reusable color profile for automatic team-role labelling."""
+
+    attack_direction: int
+    team_a_color_ab: np.ndarray
+    team_b_color_ab: np.ndarray
+    team_a_radius: float | None = None
+    team_b_radius: float | None = None
+    team_a_mean_rgb: tuple[int, int, int] | None = None
+    team_b_mean_rgb: tuple[int, int, int] | None = None
+    referee_color_ab: np.ndarray | None = None
+    referee_radius: float | None = None
+    goalkeeper_defender_color_ab: np.ndarray | None = None
+    goalkeeper_defender_radius: float | None = None
+    referee_mean_rgb: tuple[int, int, int] | None = None
+    goalkeeper_defender_mean_rgb: tuple[int, int, int] | None = None
+
+    @classmethod
+    def from_dict(cls, data: dict) -> "TeamColorProfile":
+        return cls(
+            attack_direction=int(data["attack_direction"]),
+            team_a_color_ab=np.asarray(data["team_a_color_ab"], dtype=np.float32),
+            team_b_color_ab=np.asarray(data["team_b_color_ab"], dtype=np.float32),
+            team_a_radius=_float_or_none(data.get("team_a_radius")),
+            team_b_radius=_float_or_none(data.get("team_b_radius")),
+            team_a_mean_rgb=_rgb_tuple_or_none(data.get("team_a_mean_rgb")),
+            team_b_mean_rgb=_rgb_tuple_or_none(data.get("team_b_mean_rgb")),
+            referee_color_ab=_array_or_none(data.get("referee_color_ab")),
+            referee_radius=_float_or_none(data.get("referee_radius")),
+            goalkeeper_defender_color_ab=_array_or_none(
+                data.get("goalkeeper_defender_color_ab")
+            ),
+            goalkeeper_defender_radius=_float_or_none(
+                data.get("goalkeeper_defender_radius")
+            ),
+            referee_mean_rgb=_rgb_tuple_or_none(data.get("referee_mean_rgb")),
+            goalkeeper_defender_mean_rgb=_rgb_tuple_or_none(
+                data.get("goalkeeper_defender_mean_rgb")
+            ),
+        )
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "attack_direction": int(self.attack_direction),
+            "team_a_color_ab": np.asarray(self.team_a_color_ab, dtype=np.float32).tolist(),
+            "team_b_color_ab": np.asarray(self.team_b_color_ab, dtype=np.float32).tolist(),
+            "team_a_radius": float(self.team_a_radius) if self.team_a_radius is not None else None,
+            "team_b_radius": float(self.team_b_radius) if self.team_b_radius is not None else None,
+            "team_a_mean_rgb": list(self.team_a_mean_rgb) if self.team_a_mean_rgb else None,
+            "team_b_mean_rgb": list(self.team_b_mean_rgb) if self.team_b_mean_rgb else None,
+            "referee_color_ab": (
+                np.asarray(self.referee_color_ab, dtype=np.float32).tolist()
+                if self.referee_color_ab is not None
+                else None
+            ),
+            "referee_radius": (
+                float(self.referee_radius) if self.referee_radius is not None else None
+            ),
+            "goalkeeper_defender_color_ab": (
+                np.asarray(
+                    self.goalkeeper_defender_color_ab,
+                    dtype=np.float32,
+                ).tolist()
+                if self.goalkeeper_defender_color_ab is not None
+                else None
+            ),
+            "goalkeeper_defender_radius": (
+                float(self.goalkeeper_defender_radius)
+                if self.goalkeeper_defender_radius is not None
+                else None
+            ),
+            "referee_mean_rgb": (
+                list(self.referee_mean_rgb) if self.referee_mean_rgb else None
+            ),
+            "goalkeeper_defender_mean_rgb": (
+                list(self.goalkeeper_defender_mean_rgb)
+                if self.goalkeeper_defender_mean_rgb
+                else None
+            ),
+        }
+
+
+def _array_or_none(value: object) -> np.ndarray | None:
+    if value is None:
+        return None
+    return np.asarray(value, dtype=np.float32)
+
+
+def _float_or_none(value: object) -> float | None:
+    if value is None:
+        return None
+    return float(value)
+
+
+def _rgb_tuple_or_none(value: object) -> tuple[int, int, int] | None:
+    if value is None:
+        return None
+    red, green, blue = value
+    return int(red), int(green), int(blue)
+
+
 def pitch_pairs_to_arrays(
     pitch_pairs: Iterable[PitchPair],
 ) -> tuple[np.ndarray, np.ndarray]:

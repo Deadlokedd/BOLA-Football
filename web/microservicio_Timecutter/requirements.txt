@@ -5,8 +5,8 @@ click==8.3.1
 fastapi==0.133.0
 h11==0.16.0
 idna==3.11
-numpy==2.4.2
-opencv-python==4.13.0.92
+numpy<2.0.0
+opencv-python<4.10
 pip==24.0
 pydantic==2.12.5
 pydantic-core==2.41.5

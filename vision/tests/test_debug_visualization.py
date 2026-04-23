@@ -2,17 +2,13 @@
 
 from __future__ import annotations
 
-import sys
 import unittest
-from pathlib import Path
 
 import numpy as np
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-
-from src.domain import settings
-from src.domain.models import AttackerState, OffsideDecision, PitchPair, PlayerProjection
-from src.rendering.debug_visualization import (
+from vision.src.domain import settings
+from vision.src.domain.models import AttackerState, OffsideDecision, PitchPair, PlayerProjection
+from vision.src.rendering.debug_visualization import (
     _draw_projected_point_run,
     _projected_points_are_continuous,
     _role_icon_for_label,
@@ -20,14 +16,19 @@ from src.rendering.debug_visualization import (
     draw_projection_debug_pitch,
     draw_projection_debug_frame,
 )
-from src.rendering.visualization import (
+from vision.src.rendering.team_cluster_map import draw_team_cluster_debug_map
+from vision.src.rendering.visualization import (
     _draw_state_tag,
     _pitch_to_canvas,
     _player_ground_ring_on_frame,
     draw_birds_eye,
     draw_frame,
 )
-from src.ui.style import COLOR_BLUE
+from vision.src.services.team_color_classifier import (
+    TeamClusterDebugPoint,
+    TeamClusterDebugSnapshot,
+)
+from vision.src.ui.style import COLOR_BLUE, PALETTE
 
 
 def _player(
@@ -68,6 +69,57 @@ def _player_with_ankles(
 
 
 class DebugVisualizationTest(unittest.TestCase):
+    def test_team_cluster_map_renders_points_centers_and_radii(self) -> None:
+        snapshot_without_radii = TeamClusterDebugSnapshot(
+            points=[
+                TeamClusterDebugPoint(
+                    player_index=3,
+                    color_ab=np.array((150.0, 95.0), dtype=np.float32),
+                    mean_rgb=(210, 40, 40),
+                    label=settings.ATTACKING_TEAM_LABEL,
+                    cluster_id=0,
+                    team_a_distance=4.0,
+                    team_b_distance=68.0,
+                ),
+                TeamClusterDebugPoint(
+                    player_index=8,
+                    color_ab=np.array((82.0, 180.0), dtype=np.float32),
+                    mean_rgb=(40, 60, 210),
+                    label=settings.DEFENDING_TEAM_LABEL,
+                    cluster_id=1,
+                    team_a_distance=79.0,
+                    team_b_distance=5.0,
+                ),
+            ],
+            invalid_player_indices=[11],
+            excluded_player_indices=[12],
+            team_a_center=np.array((148.0, 92.0), dtype=np.float32),
+            team_b_center=np.array((84.0, 178.0), dtype=np.float32),
+            team_a_radius=None,
+            team_b_radius=None,
+        )
+        snapshot_with_radii = TeamClusterDebugSnapshot(
+            points=snapshot_without_radii.points,
+            invalid_player_indices=snapshot_without_radii.invalid_player_indices,
+            excluded_player_indices=snapshot_without_radii.excluded_player_indices,
+            team_a_center=snapshot_without_radii.team_a_center,
+            team_b_center=snapshot_without_radii.team_b_center,
+            team_a_radius=22.0,
+            team_b_radius=18.0,
+        )
+
+        canvas_without_radii = draw_team_cluster_debug_map(snapshot_without_radii)
+        canvas_with_radii = draw_team_cluster_debug_map(snapshot_with_radii)
+
+        self.assertEqual(canvas_with_radii.ndim, 3)
+        self.assertGreater(canvas_with_radii.shape[0], 0)
+        self.assertGreater(canvas_with_radii.shape[1], 0)
+        self.assertTrue(np.any(canvas_with_radii != canvas_without_radii))
+        self.assertGreater(
+            int(np.count_nonzero(np.all(canvas_with_radii == PALETTE.accent_red, axis=2))),
+            int(np.count_nonzero(np.all(canvas_without_radii == PALETTE.accent_red, axis=2))),
+        )
+
     def test_role_icons_only_apply_to_attacker_and_defender(self) -> None:
         self.assertEqual(_role_icon_for_label(settings.ATTACKING_TEAM_LABEL), "attacker")
         self.assertEqual(_role_icon_for_label(settings.DEFENDING_TEAM_LABEL), "defender")

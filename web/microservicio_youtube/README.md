@@ -6,6 +6,7 @@ Microservicio para:
 - mantener en la esquina inferior izquierda el ultimo frame procesado disponible
 - emitir el resultado a YouTube por RTMP
 - congelar un frame enviado desde la web durante 5 segundos
+- exponer MJPEG solo como fallback/diagnóstico mientras la web usa WebRTC de MediaMTX
 
 ## Comportamiento del procesado
 
@@ -21,13 +22,17 @@ Si desde la web se pulsa `Enviar frame`, ese frame capturado pasa a ocupar toda 
 
 ## Estructura
 
-- `main.py`: API FastAPI y orquestacion RTSP -> overlay -> RTMP
+- `api.py`: endpoints FastAPI
+- `service.py`: orquestacion RTSP -> overlay -> RTMP
+- `models.py`: configuracion y modelos de entrada
+- `video_ops.py`: operaciones puras de vídeo testeables
+- `main.py`: punto de arranque `python -m`
 - `processor.py`: punto de enganche para vuestro algoritmo real
 - `requirements.txt`: dependencias Python
 
 ## Requisitos
 
-- Python 3.12+
+- Python 3.10
 - `ffmpeg` instalado en el sistema
 - acceso al RTSP de origen
 - URL RTMP de YouTube y, normalmente, `stream key`
@@ -41,6 +46,9 @@ export YOUTUBE_STREAM_KEY="xxxx-xxxx-xxxx-xxxx-xxxx"
 export YOUTUBE_SERVICE_PORT="8003"
 export YOUTUBE_AUTO_START="1"
 export FREEZE_DURATION_SECONDS="5"
+export MEDIA_WEBRTC_BASE_URL="http://localhost:8889"
+export VISION_LIVE_MAX_PROCESS_FPS="5"
+export PREVIEW_ENCODE_FPS="4"
 ```
 
 Si `YOUTUBE_STREAM_KEY` esta definido, el destino final sera:
@@ -53,10 +61,8 @@ rtmp://a.rtmp.youtube.com/live2/<stream_key>
 
 ```bash
 cd web/microservicio_youtube
-python3 -m venv .venv
-source .venv/bin/activate
-pip install -r requirements.txt
-python3 main.py
+source ../../.venv/bin/activate
+python -m web.microservicio_youtube.main
 ```
 
 ## Endpoints
@@ -65,6 +71,11 @@ python3 main.py
 - `GET /status`: estado detallado
 - `POST /start`: arranca la retransmision
 - `POST /stop`: detiene la retransmision
+- `GET /calibration/status`: estado de calibración del directo
+- `POST /calibration/start`: solicita calibración
+- `GET /live-buffer/status`: estado del buffer de arbitraje
+- `POST /live-buffer/save`: guarda un clip de arbitraje
+- `GET /preview.mjpg`: fallback MJPEG
 - `POST /freeze-frame`: congela el frame enviado durante 5 segundos
 
 ## Ejemplos
@@ -87,6 +98,6 @@ curl -X POST http://localhost:8003/freeze-frame \
 
 La web ya esta preparada para:
 
-- iniciar el stream a YouTube mediante un boton
-- capturar un frame del video seleccionado
-- enviar ese frame manualmente para congelarlo 5 segundos en YouTube
+- mostrar el directo por WebRTC desde MediaMTX
+- usar este microservicio para publicar a YouTube, calibrar y congelar frames
+- capturar un frame de un clip guardado para arbitraje

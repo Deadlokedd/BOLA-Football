@@ -2208,6 +2208,11 @@ class LabelingPage(WorkflowPage):
     def on_next(self) -> bool:
         if self.cluster_result is None or self.attacking_cluster_id is None:
             return False
+        self.session.set_labeling_context(
+            self.special_roles,
+            self.cluster_result,
+            self.attacking_cluster_id,
+        )
         labels = self.session.build_labels_from_ui(
             self.special_roles,
             self.cluster_result,
@@ -2215,6 +2220,9 @@ class LabelingPage(WorkflowPage):
         )
         self.session.set_labels(labels)
         return True
+
+    def next_label(self) -> str:
+        return "Cerrar"
 
 
 class ResultsPage(WorkflowPage):
@@ -2329,13 +2337,11 @@ class WorkflowWindow(QMainWindow):
             WizardStep("Inicio"),
             WizardStep("Calibración"),
             WizardStep("Equipos"),
-            WizardStep("Resultados"),
         ]
         self.pages: list[WorkflowPage] = [
             StartPage(session),
             CalibrationPage(session),
             LabelingPage(session),
-            ResultsPage(session),
         ]
         self.current_index = 0
 

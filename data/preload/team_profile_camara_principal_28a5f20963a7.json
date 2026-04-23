@@ -1,0 +1,49 @@
+{
+  "frame_space": "raw",
+  "intrinsics_signature": null,
+  "intrinsics_source": null,
+  "source_id": "camara_principal",
+  "team_profile": {
+    "attack_direction": -1,
+    "team_a_color_ab": [
+      137.75990295410156,
+      105.68325805664062
+    ],
+    "team_b_color_ab": [
+      129.1072540283203,
+      159.06240844726562
+    ],
+    "team_a_radius": 14.978480052947997,
+    "team_b_radius": 25.7114315032959,
+    "team_a_mean_rgb": [
+      128,
+      126,
+      154
+    ],
+    "team_b_mean_rgb": [
+      186,
+      171,
+      136
+    ],
+    "referee_color_ab": [
+      109.67420959472656,
+      132.85520935058594
+    ],
+    "referee_radius": 11.419125175476074,
+    "goalkeeper_defender_color_ab": [
+      167.1041259765625,
+      150.76840209960938
+    ],
+    "goalkeeper_defender_radius": 12.0,
+    "referee_mean_rgb": [
+      185,
+      219,
+      199
+    ],
+    "goalkeeper_defender_mean_rgb": [
+      231,
+      160,
+      145
+    ]
+  }
+}

@@ -3,19 +3,17 @@
 from __future__ import annotations
 
 import unittest
-import sys
-from pathlib import Path
 
 import numpy as np
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-
-from src.domain import settings
-from src.domain.models import PlayerProjection
-from src.services.team_color_classifier import (
+from vision.src.domain import settings
+from vision.src.domain.models import PlayerProjection
+from vision.src.services.team_color_classifier import (
     UniformColorSample,
+    UniformClusterResult,
     body_rect_for_crop,
     build_labels_from_clusters,
+    build_team_color_profile,
     clip_box,
     cluster_samples,
     extract_uniform_crop_boxes,
@@ -122,6 +120,57 @@ class TeamColorClassifierTest(unittest.TestCase):
         self.assertEqual(labels[2], settings.ATTACKING_TEAM_LABEL)
         self.assertEqual(labels[3], settings.DEFENDING_TEAM_LABEL)
         self.assertEqual(labels[4], settings.REFEREE_LABEL)
+
+    def test_build_team_color_profile_generates_team_and_special_radii(self) -> None:
+        players = [_player(index) for index in range(6)]
+        cluster_result = UniformClusterResult(
+            samples=[
+                _sample(0, (150.0, 80.0)),
+                _sample(1, (154.0, 82.0)),
+                _sample(2, (92.0, 176.0)),
+                _sample(3, (95.0, 179.0)),
+            ],
+            invalid_player_indices=[],
+            cluster_by_player={0: 0, 1: 0, 2: 1, 3: 1},
+            centers=np.array([[152.0, 81.0], [93.5, 177.5]], dtype=np.float32),
+        )
+        referee_sample = _sample(4, (120.0, 140.0))
+        goalkeeper_sample = _sample(5, (108.0, 190.0))
+
+        def fake_extract_role_sample(_frame, _players, player_index):
+            if player_index == 4:
+                return referee_sample
+            if player_index == 5:
+                return goalkeeper_sample
+            return None
+
+        with unittest.mock.patch(
+            "vision.src.services.team_color_classifier._extract_role_sample",
+            side_effect=fake_extract_role_sample,
+        ):
+            profile = build_team_color_profile(
+                np.zeros((100, 100, 3), dtype=np.uint8),
+                players,
+                cluster_result,
+                attacking_cluster_id=0,
+                attack_direction=1,
+                special_roles={"referee": 4, "goalkeeper": 5},
+            )
+
+        self.assertIsNotNone(profile.team_a_radius)
+        self.assertIsNotNone(profile.team_b_radius)
+        self.assertGreater(float(profile.team_a_radius), 0.0)
+        self.assertGreater(float(profile.team_b_radius), 0.0)
+        self.assertIsNotNone(profile.referee_radius)
+        self.assertIsNotNone(profile.goalkeeper_defender_radius)
+        self.assertGreaterEqual(
+            float(profile.referee_radius),
+            settings.UNIFORM_ROLE_RADIUS_MIN,
+        )
+        self.assertLessEqual(
+            float(profile.referee_radius),
+            settings.UNIFORM_ROLE_RADIUS_MAX,
+        )
 
 
 if __name__ == "__main__":

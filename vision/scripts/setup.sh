@@ -1,57 +1,31 @@
 #!/usr/bin/env bash
-# scripts/setup.sh — Setup the environment.
+# scripts/setup.sh — Create or refresh the canonical project environment.
 #
 # Usage:
-#   cd vision/
-#   bash scripts/setup.sh         # Install standard/GPU PyTorch (CUDA 12.1)
+#   bash vision/scripts/setup.sh
 set -euo pipefail
 
-VENV_DIR="venv"
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+PROJECT_ROOT="$(cd "${SCRIPT_DIR}/../.." && pwd)"
+PYTHON_BIN="${PYTHON_BIN:-python3.10}"
+VENV_DIR="${VENV_DIR:-${PROJECT_ROOT}/.venv}"
 
-# ---------------------------------------------------------------------------
-# 1. Install Python 3.10
-# ---------------------------------------------------------------------------
-sudo add-apt-repository ppa:deadsnakes/ppa -y
-sudo apt update
-sudo apt install python3.10 python3.10-venv -y
+if ! command -v "${PYTHON_BIN}" >/dev/null 2>&1; then
+  echo "No se ha encontrado ${PYTHON_BIN}." >&2
+  echo "Instala Python 3.10 o exporta PYTHON_BIN con un interprete valido." >&2
+  exit 1
+fi
 
-# ---------------------------------------------------------------------------
-# 2. Create virtual environment
-# ---------------------------------------------------------------------------
-rm -rf "$VENV_DIR"
-python3.10 -m venv "$VENV_DIR"
-source "$VENV_DIR/bin/activate"
+if [[ ! -d "${VENV_DIR}" ]]; then
+  "${PYTHON_BIN}" -m venv "${VENV_DIR}"
+fi
 
-pip install --upgrade pip wheel
+# shellcheck disable=SC1090
+source "${VENV_DIR}/bin/activate"
 
-# ---------------------------------------------------------------------------
-# 3. PyTorch + MMCV (GPU or CPU)
-# ---------------------------------------------------------------------------
-pip install torch==2.1.0 torchvision==0.16.0 --index-url https://download.pytorch.org/whl/cu121
-pip install mmcv==2.1.0 -f https://download.openmmlab.com/mmcv/dist/cu121/torch2.1.0/index.html
-
-# ---------------------------------------------------------------------------
-# 4. OpenMMLab ecosystem
-# ---------------------------------------------------------------------------
-pip install mmengine
-pip install mmdet
-pip install mmpose
-
-# ---------------------------------------------------------------------------
-# 5. Other dependencies
-# ---------------------------------------------------------------------------
-pip install "opencv-python<4.10"
-pip install chumpy==0.70 --no-build-isolation
-
-# ---------------------------------------------------------------------------
-# 6. Install the project itself (editable)
-# ---------------------------------------------------------------------------
-pip install -e .
-
-# ---------------------------------------------------------------------------
-# 7. Post-install fixes
-# ---------------------------------------------------------------------------
-pip install "numpy<2.0.0" --force-reinstall --no-deps
+python -m pip install --upgrade pip setuptools wheel
+python -m pip install -e "${PROJECT_ROOT}[web,vision,dev]"
 
 echo ""
-echo "Setup complete. Activate the environment with:  source $VENV_DIR/bin/activate"
+echo "Entorno listo en ${VENV_DIR}"
+echo "Activalo con: source ${VENV_DIR}/bin/activate"

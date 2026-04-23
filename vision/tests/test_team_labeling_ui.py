@@ -2,13 +2,9 @@
 
 from __future__ import annotations
 
-import sys
-from pathlib import Path
 import unittest
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-
-from src.ui.team_labeling import _cluster_color
+from vision.src.ui.team_labeling import _cluster_color
 
 
 class TeamLabelingUiTest(unittest.TestCase):

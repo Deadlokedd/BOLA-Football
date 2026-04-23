@@ -38,6 +38,10 @@ class OffsidePipeline:
         """Set the calibration bundle used during projection."""
         self._calibration = calibration
 
+    def reset_sequence(self) -> None:
+        """Reset the temporal state of the underlying estimator."""
+        self._estimator.reset_sequence()
+
     def process_frames(
         self,
         frames: Sequence[np.ndarray],
@@ -119,6 +123,27 @@ class OffsidePipeline:
 
         return FrameProcessingResult(
             frame=frame_image,
+            players=players,
+        )
+
+    def process_live_frame(
+        self,
+        frame: np.ndarray,
+    ) -> FrameProcessingResult:
+        """Process one live frame while preserving the estimator temporal state."""
+        calibration = self._require_calibration()
+        pose_result = self._estimator.process_frame(frame)
+        if pose_result is None:
+            raise RuntimeError(
+                "Pose estimation did not return a valid aligned result for the live frame."
+            )
+
+        players = self._project_players(pose_result, calibration)
+        if not players:
+            raise RuntimeError("No players could be projected for the live frame.")
+
+        return FrameProcessingResult(
+            frame=frame.copy(),
             players=players,
         )
 

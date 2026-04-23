@@ -1,0 +1,62 @@
+{
+  "frame_space": "raw",
+  "intrinsics_signature": null,
+  "intrinsics_source": null,
+  "pitch_pairs": [
+    {
+      "point_id": 15,
+      "image_point": [
+        1217.37556561086,
+        484.343891402715
+      ],
+      "pitch_point": [
+        51.975,
+        22.625
+      ]
+    },
+    {
+      "point_id": 17,
+      "image_point": [
+        1057.5642182310226,
+        431.3328382513234
+      ],
+      "pitch_point": [
+        51.975,
+        40.925
+      ]
+    },
+    {
+      "point_id": 13,
+      "image_point": [
+        541.3067874845,
+        420.86077526285186
+      ],
+      "pitch_point": [
+        16.5,
+        51.935
+      ]
+    },
+    {
+      "point_id": 9,
+      "image_point": [
+        282.66298158876884,
+        448.55635539870156
+      ],
+      "pitch_point": [
+        11.0,
+        31.775
+      ]
+    },
+    {
+      "point_id": 8,
+      "image_point": [
+        290.5359090328583,
+        432.50406320897764
+      ],
+      "pitch_point": [
+        5.5,
+        40.935
+      ]
+    }
+  ]
+}

@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import os
-import sys
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -11,24 +10,23 @@ import numpy as np
 from PySide6.QtCore import Qt
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from src.app.session import CalibrationReview
-from src.domain import settings
-from src.domain.models import FrameProcessingResult, PitchPair, PlayerProjection
-from src.rendering.debug_visualization import (
+from vision.src.app.session import CalibrationReview
+from vision.src.domain import settings
+from vision.src.domain.models import FrameProcessingResult, PitchPair, PlayerProjection
+from vision.src.rendering.debug_visualization import (
     _COLOR_ATTACKER_DEBUG,
     _COLOR_DEFENDER_DEBUG,
 )
-from src.services.team_color_classifier import UniformClusterResult
-from src.ui.pitch_calibration import draw_reference_pitch
-from src.ui.qt.window import (
+from vision.src.services.team_color_classifier import UniformClusterResult
+from vision.src.ui.pitch_calibration import draw_reference_pitch
+from vision.src.ui.qt.window import (
     WorkflowWindow,
     _cluster_qcolor,
     _cluster_role_icon,
     _pitch_reference_positions,
 )
-from src.ui.style import resolve_font_path
+from vision.src.ui.style import resolve_font_path
 
 
 def _player(
@@ -154,11 +152,11 @@ def test_selected_image_point_turns_red_in_pitch_reference() -> None:
     assert pixel[2] > pixel[0]
 
 
-def test_workflow_window_has_four_steps(qtbot) -> None:
+def test_workflow_window_has_three_steps(qtbot) -> None:
     window = WorkflowWindow(DummySession())
     qtbot.addWidget(window)
     start_page = window.pages[0]
-    assert len(window.pages) == 4
+    assert len(window.pages) == 3
     assert window.windowTitle() == "Asistente arbitral"
     assert not window.start_fresh_button.isHidden()
     assert window.start_fresh_button.text() == "Empezar"
@@ -178,21 +176,12 @@ def test_calibration_page_blocks_continue_without_pairs(qtbot) -> None:
     assert not window.next_button.isEnabled()
 
 
-def test_results_page_keeps_birds_eye_in_right_column(qtbot) -> None:
+def test_labeling_page_is_last_step_and_closes_flow(qtbot) -> None:
     window = WorkflowWindow(DummySession())
     qtbot.addWidget(window)
-    results_page = window.pages[3]
+    labeling_page = window.pages[2]
 
-    assert [results_page.tabs.tabText(index) for index in range(results_page.tabs.count())] == [
-        "Frame anotado",
-        "Team clusters",
-        "Plano homografía",
-    ]
-    assert results_page.views["birds"] is results_page.birds_view
-    assert results_page.birds_label.text() == "Bird's-eye"
-    assert results_page.main_layout.itemAt(0).widget() is results_page.tabs
-    assert results_page.sidebar_layout.itemAt(0).widget() is results_page.birds_label
-    assert results_page.sidebar_layout.itemAt(1).widget() is results_page.birds_view
+    assert labeling_page.next_label() == "Cerrar"
 
 
 def test_attacking_cluster_selection_uses_team_cluster_visuals() -> None:

@@ -1,0 +1,62 @@
+{
+  "frame_space": "undistorted_optimal_alpha0",
+  "intrinsics_signature": "da88f318b259ae48d2f8effe769af1b3d3db05b9a897171528978bb3222caac5",
+  "intrinsics_source": "/home/alfre/universidad/lpro/LPRO-25_26/data/camera/camera_calibration.npz",
+  "pitch_pairs": [
+    {
+      "point_id": 15,
+      "image_point": [
+        1705.883173502817,
+        1053.5356667626518
+      ],
+      "pitch_point": [
+        51.975,
+        22.625
+      ]
+    },
+    {
+      "point_id": 16,
+      "image_point": [
+        1645.4185808555033,
+        992.8869005363798
+      ],
+      "pitch_point": [
+        51.975,
+        31.775
+      ]
+    },
+    {
+      "point_id": 17,
+      "image_point": [
+        1605.0842771609257,
+        956.6965321528891
+      ],
+      "pitch_point": [
+        51.975,
+        40.925
+      ]
+    },
+    {
+      "point_id": 11,
+      "image_point": [
+        754.1881114111334,
+        977.7135015340988
+      ],
+      "pitch_point": [
+        16.5,
+        24.462510683768485
+      ]
+    },
+    {
+      "point_id": 12,
+      "image_point": [
+        944.100660914104,
+        934.8571297436055
+      ],
+      "pitch_point": [
+        16.5,
+        39.08748931623151
+      ]
+    }
+  ]
+}

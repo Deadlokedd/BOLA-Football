@@ -169,6 +169,9 @@ def draw_birds_eye(
     pitch_width: float = settings.FIELD_WIDTH,
     pixels_per_metre: float = 10.0,
     margin: int = 40,
+    show_offside_line: bool = True,
+    show_attacker_tags: bool = True,
+    player_radius_scale: float = 1.0,
 ) -> np.ndarray:
     """Render the bird's-eye pitch view."""
     canvas_width = int(round(pitch_length * pixels_per_metre)) + 2 * margin
@@ -187,7 +190,7 @@ def draw_birds_eye(
         offside_decision.attack_direction if offside_decision is not None else attack_direction
     )
 
-    if offside_x is not None:
+    if show_offside_line and offside_x is not None:
         col_line, _ = _pitch_to_canvas(
             np.array([offside_x, 0.0], dtype=np.float32),
             pixels_per_metre,
@@ -202,13 +205,14 @@ def draw_birds_eye(
             _BIRDS_EYE_OFFSIDE_LINE_THICKNESS,
             cv2.LINE_AA,
         )
-        _draw_state_tag(
-            canvas,
-            (col_line + 8, margin + 22),
-            True,
-            onside_color=_COLOR_ONSIDE,
-            emphasis="large",
-        )
+        if show_attacker_tags:
+            _draw_state_tag(
+                canvas,
+                (col_line + 8, margin + 22),
+                True,
+                onside_color=_COLOR_ONSIDE,
+                emphasis="large",
+            )
 
     for player in players:
         label = _label_for_player(labels, player.index)
@@ -232,20 +236,30 @@ def draw_birds_eye(
             margin,
             canvas_height,
         )
-        radius = _BIRDS_EYE_KEY_DEFENDER_RADIUS if is_key_defender else _BIRDS_EYE_PLAYER_RADIUS
+        base_radius = (
+            _BIRDS_EYE_KEY_DEFENDER_RADIUS
+            if is_key_defender
+            else _BIRDS_EYE_PLAYER_RADIUS
+        )
+        radius = max(2, int(round(base_radius * max(player_radius_scale, 0.1))))
         cv2.circle(canvas, (col, row), radius, color, -1)
         cv2.circle(canvas, (col, row), radius, (0, 0, 0), 2, cv2.LINE_AA)
         if is_key_defender:
             cv2.circle(
                 canvas,
                 (col, row),
-                radius + _BIRDS_EYE_KEY_RING_GAP,
+                radius
+                + int(round(_BIRDS_EYE_KEY_RING_GAP * max(player_radius_scale, 0.1))),
                 _COLOR_KEY_DEFENDER,
                 2,
                 cv2.LINE_AA,
             )
 
-        if labels_active and label == settings.ATTACKING_TEAM_LABEL:
+        if (
+            show_attacker_tags
+            and labels_active
+            and label == settings.ATTACKING_TEAM_LABEL
+        ):
             attacker_state = attackers.get(player.index)
             if attacker_state is not None:
                 _draw_state_tag(

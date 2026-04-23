@@ -33,6 +33,7 @@ MANIFEST
 env/
 venv/
 ENV/
+vision/venv/
 
 # Unit test / coverage reports
 htmlcov/
@@ -43,58 +44,51 @@ htmlcov/
 .cache
 .pytest_cache/
 cover/
+.mypy_cache/
+.ruff_cache/
+.pytype/
 
-# === PROJECT-SPECIFIC ===
-
-# Data directory (images, videos, results)
-data/raw/
-data/processed/
-data/results/
-
-# Model weights
-vision/models/*.pt
-vision/models/*.pth
-!vision/models/.gitkeep
-
-# Video files
-*.mp4
-
-<<<<<<< HEAD
-# Image files
-*.jpeg
-
-# Reflex
-.web/
-assets/node_modules/
-.next/
-
-
-web/Web/assets/config/
-web/Web/assets/videos/
-=======
-# === IDEs ===
+# IDEs and editors
 .vscode/
 .idea/
 .cursor/
 .cursorignore
 .cursorindexingignore
 
-# === Python tooling ===
-.mypy_cache/
-.ruff_cache/
-.pytype/
-
 # Jupyter
-.ipynb_checkpoints
+.ipynb_checkpoints/
 
-# Node (for frontend)
+# Node / frontend
 node_modules/
 .next/
-
-# Docker
-.docker/
+.web/
+web/Web/.web/
 
 # OS files
 .DS_Store
 Thumbs.db
->>>>>>> vision/gui
+
+# Runtime state and local orchestration
+.run/
+.states/
+web/Web/.states/
+data/preload/locks/
+
+# Canonical vs mutable project data
+# Keep versioned calibration/preload metadata that belongs to the repo.
+# Treat raw videos, generated results and web-exported clips as local artifacts.
+data/raw/
+data/processed/
+data/results/
+web/Web/assets/videos/
+web/Web/assets/config/
+web/Web/assets/frames_analizados/
+
+# Model weights
+vision/models/*.pt
+vision/models/*.pth
+!vision/models/.gitkeep
+
+# Common media / generated assets
+*.mp4
+*.jpeg

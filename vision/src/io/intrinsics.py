@@ -27,7 +27,7 @@ def load_camera_intrinsics(path: str | Path) -> CameraIntrinsics:
 
 
 def _load_camera_intrinsics_npz(path: Path) -> CameraIntrinsics:
-    with np.load(path, allow_pickle=True) as data:
+    with np.load(path) as data:
         camera_matrix = _require_array(data, "camera_matrix")
         dist_coeffs = _first_available_array(data, ("dist_coeffs", "dist_coefficients"))
         image_width = int(_first_available_scalar(data, ("image_width",)))

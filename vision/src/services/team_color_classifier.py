@@ -11,7 +11,7 @@ import cv2
 import numpy as np
 
 from ..domain import settings
-from ..domain.models import PlayerProjection
+from ..domain.models import PlayerProjection, TeamColorProfile
 
 log = logging.getLogger(__name__)
 
@@ -53,6 +53,32 @@ class UniformCropBoxes:
 
     crop_box: Box
     body_box: Box
+
+
+@dataclass(slots=True)
+class TeamClusterDebugPoint:
+    """Prepared debug point for the team-clustering Lab map."""
+
+    player_index: int
+    color_ab: np.ndarray
+    mean_rgb: tuple[int, int, int]
+    label: str | None
+    cluster_id: int | None
+    team_a_distance: float | None
+    team_b_distance: float | None
+
+
+@dataclass(slots=True)
+class TeamClusterDebugSnapshot:
+    """Clustering state ready to be rendered as a debug map."""
+
+    points: list[TeamClusterDebugPoint]
+    invalid_player_indices: list[int]
+    excluded_player_indices: list[int]
+    team_a_center: np.ndarray | None
+    team_b_center: np.ndarray | None
+    team_a_radius: float | None
+    team_b_radius: float | None
 
 
 def extract_uniform_crop_boxes(
@@ -220,6 +246,226 @@ def build_labels_from_clusters(
     return labels
 
 
+def build_team_color_profile(
+    frame_bgr: np.ndarray,
+    players: Sequence[PlayerProjection],
+    cluster_result: UniformClusterResult,
+    attacking_cluster_id: int,
+    *,
+    attack_direction: int,
+    special_roles: dict[str, int | None] | None = None,
+) -> TeamColorProfile:
+    """Persist the calibrated team split as reusable colour prototypes."""
+    special_roles = special_roles or {}
+    defending_cluster_id = 1 if int(attacking_cluster_id) == 0 else 0
+    attacker_center = np.asarray(
+        cluster_result.centers[int(attacking_cluster_id)],
+        dtype=np.float32,
+    )
+    defender_center = np.asarray(
+        cluster_result.centers[int(defending_cluster_id)],
+        dtype=np.float32,
+    )
+    attacker_mean = _cluster_mean_rgb(cluster_result.samples, int(attacking_cluster_id))
+    defender_mean = _cluster_mean_rgb(cluster_result.samples, int(defending_cluster_id))
+    attacker_radius = _cluster_radius(
+        cluster_result.samples,
+        int(attacking_cluster_id),
+        attacker_center,
+    )
+    defender_radius = _cluster_radius(
+        cluster_result.samples,
+        int(defending_cluster_id),
+        defender_center,
+    )
+
+    referee_sample = _extract_role_sample(
+        frame_bgr,
+        players,
+        special_roles.get("referee"),
+    )
+    goalkeeper_sample = _extract_role_sample(
+        frame_bgr,
+        players,
+        special_roles.get("goalkeeper"),
+    )
+    referee_center = (
+        np.asarray(referee_sample.color_ab, dtype=np.float32)
+        if referee_sample is not None
+        else None
+    )
+    goalkeeper_center = (
+        np.asarray(goalkeeper_sample.color_ab, dtype=np.float32)
+        if goalkeeper_sample is not None
+        else None
+    )
+    referee_radius = _special_role_radius(
+        referee_center,
+        [attacker_center, defender_center, goalkeeper_center],
+    )
+    goalkeeper_radius = _special_role_radius(
+        goalkeeper_center,
+        [attacker_center, defender_center, referee_center],
+    )
+
+    return TeamColorProfile(
+        attack_direction=int(attack_direction),
+        team_a_color_ab=attacker_center,
+        team_b_color_ab=defender_center,
+        team_a_radius=attacker_radius,
+        team_b_radius=defender_radius,
+        team_a_mean_rgb=attacker_mean,
+        team_b_mean_rgb=defender_mean,
+        referee_color_ab=referee_center,
+        referee_radius=referee_radius,
+        goalkeeper_defender_color_ab=goalkeeper_center,
+        goalkeeper_defender_radius=goalkeeper_radius,
+        referee_mean_rgb=(
+            tuple(int(value) for value in referee_sample.mean_rgb)
+            if referee_sample is not None
+            else None
+        ),
+        goalkeeper_defender_mean_rgb=(
+            tuple(int(value) for value in goalkeeper_sample.mean_rgb)
+            if goalkeeper_sample is not None
+            else None
+        ),
+    )
+
+
+def build_labels_from_color_profile(
+    frame_bgr: np.ndarray,
+    players: Sequence[PlayerProjection],
+    profile: TeamColorProfile,
+) -> list[str | None]:
+    """Label players using a persisted colour profile instead of manual input."""
+    labels: list[str | None] = [settings.OTHER_LABEL] * len(players)
+    sr_engine, sr_backend = load_superres_engine()
+
+    for player in players:
+        sample = extract_uniform_sample(
+            frame_bgr,
+            player,
+            sr_engine=sr_engine,
+            sr_backend=sr_backend,
+        )
+        if sample is None:
+            labels[player.index] = settings.OTHER_LABEL
+            continue
+
+        labels[player.index] = _label_from_color_profile_sample(
+            sample.color_ab,
+            profile,
+        )
+
+    return labels
+
+
+def build_team_cluster_debug_snapshot(
+    frame_bgr: np.ndarray,
+    players: Sequence[PlayerProjection],
+    *,
+    cluster_result: UniformClusterResult | None = None,
+    team_profile: TeamColorProfile | None = None,
+    labels: Sequence[str | None] | None = None,
+    excluded_player_indices: Sequence[int] = (),
+    attacking_cluster_id: int | None = None,
+) -> TeamClusterDebugSnapshot | None:
+    """Prepare clustering data for the standalone Lab a*b* debug map."""
+    excluded = sorted(
+        {
+            int(player_index)
+            for player_index in excluded_player_indices
+            if player_index is not None
+        }
+    )
+    team_a_center, team_b_center, team_a_radius, team_b_radius = _resolve_debug_geometry(
+        cluster_result=cluster_result,
+        team_profile=team_profile,
+        attacking_cluster_id=attacking_cluster_id,
+    )
+
+    points: list[TeamClusterDebugPoint] = []
+    invalid_player_indices: list[int] = []
+
+    if cluster_result is not None:
+        invalid_player_indices = [int(index) for index in cluster_result.invalid_player_indices]
+        for sample in cluster_result.samples:
+            cluster_id = sample.cluster_id
+            if cluster_id is None:
+                cluster_id = cluster_result.cluster_by_player.get(sample.player_index)
+            label = _resolve_debug_label(
+                sample.player_index,
+                labels=labels,
+                cluster_id=cluster_id,
+                attacking_cluster_id=attacking_cluster_id,
+                team_profile=team_profile,
+                color_ab=sample.color_ab,
+            )
+            points.append(
+                _build_debug_point(
+                    sample,
+                    label=label,
+                    cluster_id=cluster_id,
+                    team_a_center=team_a_center,
+                    team_b_center=team_b_center,
+                )
+            )
+    elif team_profile is not None:
+        sr_engine, sr_backend = load_superres_engine()
+        excluded_set = set(excluded)
+        for player in players:
+            if player.index in excluded_set:
+                continue
+            sample = extract_uniform_sample(
+                frame_bgr,
+                player,
+                sr_engine=sr_engine,
+                sr_backend=sr_backend,
+            )
+            if sample is None:
+                invalid_player_indices.append(player.index)
+                continue
+            label = _resolve_debug_label(
+                sample.player_index,
+                labels=labels,
+                cluster_id=None,
+                attacking_cluster_id=attacking_cluster_id,
+                team_profile=team_profile,
+                color_ab=sample.color_ab,
+            )
+            points.append(
+                _build_debug_point(
+                    sample,
+                    label=label,
+                    cluster_id=_cluster_id_for_label(label),
+                    team_a_center=team_a_center,
+                    team_b_center=team_b_center,
+                )
+            )
+    else:
+        return None
+
+    if (
+        not points
+        and team_a_center is None
+        and team_b_center is None
+        and not invalid_player_indices
+        and not excluded
+    ):
+        return None
+
+    return TeamClusterDebugSnapshot(
+        points=points,
+        invalid_player_indices=sorted(int(index) for index in invalid_player_indices),
+        excluded_player_indices=excluded,
+        team_a_center=team_a_center,
+        team_b_center=team_b_center,
+        team_a_radius=team_a_radius,
+        team_b_radius=team_b_radius,
+    )
+
+
 def cluster_samples(
     samples: Sequence[UniformColorSample],
 ) -> tuple[dict[int, int], np.ndarray]:
@@ -255,6 +501,302 @@ def cluster_samples(
         cluster_by_player[sample.player_index] = int(cluster_id)
 
     return cluster_by_player, centers.astype(np.float32)
+
+
+def _extract_role_sample(
+    frame_bgr: np.ndarray,
+    players: Sequence[PlayerProjection],
+    player_index: int | None,
+) -> UniformColorSample | None:
+    if player_index is None:
+        return None
+    player = next((candidate for candidate in players if candidate.index == player_index), None)
+    if player is None:
+        return None
+    sr_engine, sr_backend = load_superres_engine()
+    return extract_uniform_sample(
+        frame_bgr,
+        player,
+        sr_engine=sr_engine,
+        sr_backend=sr_backend,
+    )
+
+
+def _cluster_mean_rgb(
+    samples: Sequence[UniformColorSample],
+    cluster_id: int,
+) -> tuple[int, int, int] | None:
+    cluster_samples_list = [
+        sample.mean_rgb
+        for sample in samples
+        if sample.cluster_id == cluster_id
+    ]
+    if not cluster_samples_list:
+        return None
+    channel_means = np.asarray(cluster_samples_list, dtype=np.float32).mean(axis=0)
+    return tuple(int(round(value)) for value in channel_means.tolist())
+
+
+def _cluster_radius(
+    samples: Sequence[UniformColorSample],
+    cluster_id: int,
+    center: np.ndarray,
+) -> float:
+    cluster_distances = [
+        _ab_distance(sample.color_ab, center)
+        for sample in samples
+        if sample.cluster_id == cluster_id
+    ]
+    if not cluster_distances:
+        return float(settings.UNIFORM_TEAM_RADIUS_MIN)
+    percentile = float(
+        np.percentile(cluster_distances, settings.UNIFORM_TEAM_RADIUS_PERCENTILE)
+    )
+    return max(
+        float(settings.UNIFORM_TEAM_RADIUS_MIN),
+        percentile + float(settings.UNIFORM_TEAM_RADIUS_MARGIN),
+    )
+
+
+def _special_role_radius(
+    center: np.ndarray | None,
+    other_centers: Sequence[np.ndarray | None],
+) -> float | None:
+    if center is None:
+        return None
+    foreign_distances = [
+        _ab_distance(center, other_center)
+        for other_center in other_centers
+        if other_center is not None
+    ]
+    if not foreign_distances:
+        return float(settings.UNIFORM_ROLE_RADIUS_MAX)
+    proposed = min(foreign_distances) * float(settings.UNIFORM_ROLE_RADIUS_FRACTION)
+    return min(
+        float(settings.UNIFORM_ROLE_RADIUS_MAX),
+        max(float(settings.UNIFORM_ROLE_RADIUS_MIN), proposed),
+    )
+
+
+def _profile_uses_radial_classes(profile: TeamColorProfile) -> bool:
+    return profile.team_a_radius is not None and profile.team_b_radius is not None
+
+
+def _label_from_color_profile_sample(
+    color_ab: np.ndarray,
+    profile: TeamColorProfile,
+) -> str:
+    if _profile_uses_radial_classes(profile):
+        return _label_from_radial_profile(color_ab, profile)
+
+    team_a_distance = _ab_distance(color_ab, profile.team_a_color_ab)
+    team_b_distance = _ab_distance(color_ab, profile.team_b_color_ab)
+    nearest_team_distance = min(team_a_distance, team_b_distance)
+
+    referee_distance = _distance_or_none(color_ab, profile.referee_color_ab)
+    goalkeeper_distance = _distance_or_none(
+        color_ab,
+        profile.goalkeeper_defender_color_ab,
+    )
+    special_label = _best_special_role(
+        referee_distance=referee_distance,
+        goalkeeper_distance=goalkeeper_distance,
+        nearest_team_distance=nearest_team_distance,
+    )
+    if special_label is not None:
+        return special_label
+
+    return (
+        settings.ATTACKING_TEAM_LABEL
+        if team_a_distance <= team_b_distance
+        else settings.DEFENDING_TEAM_LABEL
+    )
+
+
+def _label_from_radial_profile(
+    color_ab: np.ndarray,
+    profile: TeamColorProfile,
+) -> str:
+    special_matches = _candidate_matches(
+        color_ab,
+        (
+            (settings.REFEREE_LABEL, profile.referee_color_ab, profile.referee_radius),
+            (
+                settings.DEFENDING_TEAM_LABEL,
+                profile.goalkeeper_defender_color_ab,
+                profile.goalkeeper_defender_radius,
+            ),
+        ),
+    )
+    if special_matches:
+        return special_matches[0][0]
+
+    team_matches = _candidate_matches(
+        color_ab,
+        (
+            (
+                settings.ATTACKING_TEAM_LABEL,
+                profile.team_a_color_ab,
+                profile.team_a_radius,
+            ),
+            (
+                settings.DEFENDING_TEAM_LABEL,
+                profile.team_b_color_ab,
+                profile.team_b_radius,
+            ),
+        ),
+    )
+    if team_matches:
+        return team_matches[0][0]
+
+    team_a_distance = _ab_distance(color_ab, profile.team_a_color_ab)
+    team_b_distance = _ab_distance(color_ab, profile.team_b_color_ab)
+    return (
+        settings.ATTACKING_TEAM_LABEL
+        if team_a_distance <= team_b_distance
+        else settings.DEFENDING_TEAM_LABEL
+    )
+
+
+def _candidate_matches(
+    color_ab: np.ndarray,
+    candidates: Sequence[tuple[str, np.ndarray | None, float | None]],
+) -> list[tuple[str, float, float]]:
+    matches: list[tuple[str, float, float]] = []
+    for label, center, radius in candidates:
+        if center is None or radius is None or radius <= 0:
+            continue
+        distance = _ab_distance(color_ab, center)
+        if distance <= radius:
+            matches.append((label, distance / radius, distance))
+    matches.sort(key=lambda item: (item[1], item[2]))
+    return matches
+
+
+def _matches_special_role(
+    role_distance: float | None,
+    nearest_team_distance: float,
+) -> bool:
+    if role_distance is None:
+        return False
+    return (
+        role_distance <= settings.UNIFORM_ROLE_MATCH_MAX_DISTANCE
+        and role_distance + settings.UNIFORM_ROLE_MATCH_MARGIN < nearest_team_distance
+    )
+
+
+def _best_special_role(
+    *,
+    referee_distance: float | None,
+    goalkeeper_distance: float | None,
+    nearest_team_distance: float,
+) -> str | None:
+    candidates: list[tuple[float, str]] = []
+    if _matches_special_role(referee_distance, nearest_team_distance):
+        candidates.append((float(referee_distance), settings.REFEREE_LABEL))
+    if _matches_special_role(goalkeeper_distance, nearest_team_distance):
+        candidates.append((float(goalkeeper_distance), settings.DEFENDING_TEAM_LABEL))
+    if not candidates:
+        return None
+    candidates.sort(key=lambda item: item[0])
+    return candidates[0][1]
+
+
+def _distance_or_none(
+    left: np.ndarray,
+    right: np.ndarray | None,
+) -> float | None:
+    if right is None:
+        return None
+    return _ab_distance(left, right)
+
+
+def _ab_distance(left: np.ndarray, right: np.ndarray) -> float:
+    return float(np.linalg.norm(
+        np.asarray(left, dtype=np.float32) - np.asarray(right, dtype=np.float32)
+    ))
+
+
+def _build_debug_point(
+    sample: UniformColorSample,
+    *,
+    label: str | None,
+    cluster_id: int | None,
+    team_a_center: np.ndarray | None,
+    team_b_center: np.ndarray | None,
+) -> TeamClusterDebugPoint:
+    return TeamClusterDebugPoint(
+        player_index=int(sample.player_index),
+        color_ab=np.asarray(sample.color_ab, dtype=np.float32).copy(),
+        mean_rgb=tuple(int(value) for value in sample.mean_rgb),
+        label=label,
+        cluster_id=None if cluster_id is None else int(cluster_id),
+        team_a_distance=_distance_or_none(sample.color_ab, team_a_center),
+        team_b_distance=_distance_or_none(sample.color_ab, team_b_center),
+    )
+
+
+def _resolve_debug_geometry(
+    *,
+    cluster_result: UniformClusterResult | None,
+    team_profile: TeamColorProfile | None,
+    attacking_cluster_id: int | None,
+) -> tuple[np.ndarray | None, np.ndarray | None, float | None, float | None]:
+    if team_profile is not None:
+        return (
+            np.asarray(team_profile.team_a_color_ab, dtype=np.float32).copy(),
+            np.asarray(team_profile.team_b_color_ab, dtype=np.float32).copy(),
+            (
+                float(team_profile.team_a_radius)
+                if team_profile.team_a_radius is not None
+                else None
+            ),
+            (
+                float(team_profile.team_b_radius)
+                if team_profile.team_b_radius is not None
+                else None
+            ),
+        )
+    if cluster_result is None or attacking_cluster_id is None or len(cluster_result.centers) < 2:
+        return None, None, None, None
+
+    defending_cluster_id = 1 if int(attacking_cluster_id) == 0 else 0
+    return (
+        np.asarray(cluster_result.centers[int(attacking_cluster_id)], dtype=np.float32).copy(),
+        np.asarray(cluster_result.centers[int(defending_cluster_id)], dtype=np.float32).copy(),
+        None,
+        None,
+    )
+
+
+def _resolve_debug_label(
+    player_index: int,
+    *,
+    labels: Sequence[str | None] | None,
+    cluster_id: int | None,
+    attacking_cluster_id: int | None,
+    team_profile: TeamColorProfile | None,
+    color_ab: np.ndarray,
+) -> str | None:
+    if labels is not None and 0 <= int(player_index) < len(labels):
+        return labels[int(player_index)]
+    if team_profile is not None:
+        return _label_from_color_profile_sample(color_ab, team_profile)
+    if cluster_id is not None and attacking_cluster_id is not None:
+        return (
+            settings.ATTACKING_TEAM_LABEL
+            if int(cluster_id) == int(attacking_cluster_id)
+            else settings.DEFENDING_TEAM_LABEL
+        )
+    return None
+
+
+def _cluster_id_for_label(label: str | None) -> int | None:
+    if label == settings.ATTACKING_TEAM_LABEL:
+        return 0
+    if label == settings.DEFENDING_TEAM_LABEL:
+        return 1
+    return None
 
 
 def load_superres_engine():

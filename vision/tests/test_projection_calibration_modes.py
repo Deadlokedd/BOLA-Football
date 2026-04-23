@@ -2,25 +2,121 @@
 
 from __future__ import annotations
 
-import sys
 import unittest
 from pathlib import Path
 from unittest.mock import patch
 
 import numpy as np
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-
-from src.app.session import WorkflowSession
-from src.domain import settings
-from src.domain.calibration import build_default_camera_matrix
-from src.domain.models import CameraCalibration
-from src.domain.projection import project_ground_point
-from src.io.video import FrameWindow
-from src.services.offside_pipeline import OffsidePipeline
+from vision.src.app.session import WorkflowSession
+from vision.src.domain import settings
+from vision.src.domain.calibration import build_default_camera_matrix
+from vision.src.domain.models import CameraCalibration, FrameProcessingResult, PlayerProjection
+from vision.src.domain.projection import project_ground_point
+from vision.src.io.video import FrameWindow
+from vision.src.services.offside_pipeline import OffsidePipeline
+from vision.src.services.team_color_classifier import UniformColorSample, UniformClusterResult
 
 
 class ProjectionAndCalibrationModeTest(unittest.TestCase):
+    def test_compute_outputs_adds_team_cluster_map_debug_artifact(self) -> None:
+        def _player(
+            index: int,
+            bbox: tuple[float, float, float, float],
+            projected_x: float,
+        ) -> PlayerProjection:
+            return PlayerProjection(
+                index=index,
+                keypoints_body17=np.zeros((17, 2), dtype=np.float32),
+                anchor_name="left_heel",
+                anchor_pitch_xy=np.zeros(2, dtype=np.float32),
+                projected_keypoints={
+                    "left_heel": np.array((projected_x, 10.0), dtype=np.float32),
+                },
+                bbox=np.array(bbox, dtype=np.float32),
+                bbox_score=0.95,
+            )
+
+        def _sample(
+            player_index: int,
+            color_ab: tuple[float, float],
+            cluster_id: int,
+            mean_rgb: tuple[int, int, int],
+        ) -> UniformColorSample:
+            return UniformColorSample(
+                player_index=player_index,
+                box=(0, 0, 10, 20),
+                crop_box=(0, 0, 10, 20),
+                body_box=(2, 2, 8, 12),
+                body_rect_sr=(2, 2, 8, 12),
+                color_ab=np.array(color_ab, dtype=np.float32),
+                feature=np.zeros(6, dtype=np.float32),
+                mean_rgb=mean_rgb,
+                sr_used="none",
+                foreground_method="rect",
+                body_method="rect",
+                color_mode="all",
+                cluster_id=cluster_id,
+            )
+
+        frame = np.zeros((120, 160, 3), dtype=np.uint8)
+        players = [
+            _player(0, (10, 20, 30, 90), projected_x=30.0),
+            _player(1, (40, 20, 60, 90), projected_x=20.0),
+            _player(2, (70, 20, 90, 90), projected_x=10.0),
+        ]
+        cluster_result = UniformClusterResult(
+            samples=[
+                _sample(0, (152.0, 86.0), 0, (220, 40, 40)),
+                _sample(1, (91.0, 174.0), 1, (40, 40, 220)),
+                _sample(2, (96.0, 179.0), 1, (30, 60, 210)),
+            ],
+            invalid_player_indices=[],
+            cluster_by_player={0: 0, 1: 1, 2: 1},
+            centers=np.array([[152.0, 86.0], [93.5, 176.5]], dtype=np.float32),
+        )
+
+        session = WorkflowSession(
+            video_file="dummy.mp4",
+            target_sec=0.0,
+            source_video="live:test",
+        )
+        session.calibration = CameraCalibration(
+            homography=np.eye(3, dtype=np.float32),
+            camera_center=np.array((0.0, 0.0), dtype=np.float32),
+            pitch_pairs=[],
+        )
+        session.frame_result = FrameProcessingResult(frame=frame, players=players)
+        session.labels = [
+            settings.ATTACKING_TEAM_LABEL,
+            settings.DEFENDING_TEAM_LABEL,
+            settings.DEFENDING_TEAM_LABEL,
+        ]
+        session.attack_direction = 1
+        session.cluster_result = cluster_result
+        session.attacking_cluster_id = 0
+        session.special_roles = {}
+        session.ensure_processed = lambda: session.frame_result  # type: ignore[method-assign]
+
+        with patch(
+            "vision.src.app.session.draw_frame",
+            return_value=frame.copy(),
+        ), patch(
+            "vision.src.app.session.draw_birds_eye",
+            return_value=frame.copy(),
+        ), patch(
+            "vision.src.app.session.render_projection_debug_artifacts",
+            return_value={},
+        ):
+            session.compute_outputs()
+
+        self.assertIn("teams_cluster_map.jpg", session.debug_images)
+        self.assertEqual(
+            session.debug_images["teams_cluster_map.jpg"].ndim,
+            3,
+        )
+        self.assertIsNotNone(session.team_profile)
+
     def test_project_ground_point_keeps_best_candidate_without_exact_intersection(self) -> None:
         projected = project_ground_point(
             camera_center=np.array((0.0, 0.0), dtype=np.float32),
@@ -76,24 +172,28 @@ class ProjectionAndCalibrationModeTest(unittest.TestCase):
             source_target_frame=0,
         )
 
-        with patch("src.app.session.OffsidePipeline"), patch(
-            "src.app.session.load_camera_intrinsics",
+        with patch("vision.src.app.session.OffsidePipeline"), patch(
+            "vision.src.app.session.load_camera_intrinsics",
         ) as load_intrinsics, patch(
-            "src.app.session.read_frame_window",
+            "vision.src.app.session.read_frame_window",
             return_value=frame_window,
         ), patch(
-            "src.app.session.read_frame_by_index",
+            "vision.src.app.session.read_frame_by_index",
             return_value=frame.copy(),
         ), patch(
-            "src.app.session.ProjectStorage.prepare_output_dirs",
+            "vision.src.app.session.ProjectStorage.prepare_output_dirs",
         ), patch(
-            "src.app.session.ProjectStorage.video_path",
+            "vision.src.app.session.ProjectStorage.video_path",
             return_value=Path("dummy.mp4"),
         ), patch(
-            "src.app.session.ProjectStorage.load_pitch_pairs",
+            "vision.src.app.session.ProjectStorage.load_pitch_pairs",
             return_value=None,
         ):
-            session = WorkflowSession(apply_lens_correction=False)
+            session = WorkflowSession(
+                apply_lens_correction=False,
+                source_video="dummy.mp4",
+                target_sec=0.0,
+            )
             session.prepare()
 
         expected_camera_matrix = build_default_camera_matrix(
