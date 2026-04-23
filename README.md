@@ -1,172 +1,116 @@
-# LPRO-25_26
+# BOLA — Sistema de asistencia arbitral para fútbol amateur
 
-Sistema de asistencia arbitral para futbol amateur. El repositorio une captura y transporte de video, una interfaz web para operacion arbitral y un worker de vision que genera anotaciones y estado de calibracion.
+Captura vídeo en directo o pregrabado, ejecuta estimación de pose sobre los jugadores, proyecta sus posiciones en una vista cenital del campo, decide fuera de juego en tiempo real y publica todo en un dashboard web. Puede retransmitir con overlays a YouTube y guardar clips de arbitraje.
 
 ## Estructura
 
-- `vision/`: pipeline de calibracion, etiquetado y deteccion de fuera de juego.
-- `web/`: app Reflex, bridge con vision y microservicios HTTP.
-- `mqtt/`: broker local usado por la interfaz y por el stack de servicios.
-- `scripts/`: utilidades de preflight, smoke tests y limpieza.
-- `data/`: entradas locales, resultados y artefactos temporales del flujo.
+| Directorio | Responsabilidad |
+|---|---|
+| `vision/` | Calibración, inferencia de pose, proyección y decisión de fuera de juego |
+| `web/` | App Reflex, bridge hacia visión y microservicios HTTP |
+| `mqtt/` | Broker local para el canal de datos de la interfaz |
+| `scripts/` | Preflight, smoke tests y limpieza |
+| `data/` | Vídeos de entrada, resultados y artefactos de calibración |
 
-Cada subdirectorio principal tiene su propia guia:
+## Dos entornos Python
 
-- [vision/README.md](/home/alfre/universidad/lpro/LPRO-25_26/vision/README.md)
-- [web/README.md](/home/alfre/universidad/lpro/LPRO-25_26/web/README.md)
-- [mqtt/README.md](/home/alfre/universidad/lpro/LPRO-25_26/mqtt/README.md)
-- [scripts/README.md](/home/alfre/universidad/lpro/LPRO-25_26/scripts/README.md)
+El sistema exige dos entornos separados porque MMPose solo es compatible con Python 3.10 mientras que Reflex requiere 3.12.
 
-## Runtimes
+| Ruta | Python | Uso |
+|---|---|---|
+| `.venv/` | 3.12 | Web, microservicios, tests de integración |
+| `vision/venv/` | 3.10 | Worker de visión |
 
-El proyecto trabaja con dos entornos Python separados:
-
-- `./.venv`: runtime de web, microservicios y tests de integracion. Actualmente Python `3.12`.
-- `./vision/venv`: runtime del worker de vision. Actualmente Python `3.10`.
-
-El arranque canonico usa `run_all.sh`, que valida ambos runtimes antes de levantar servicios.
-
-## Instalacion
+## Instalación desde cero
 
 ```bash
-bash vision/scripts/setup.sh
-source .venv/bin/activate
+bash install.sh
 ```
 
-El `setup.sh` prepara el entorno web y el de vision con las dependencias esperadas por el stack local.
-
-## Arranque rapido
-
-Validar dependencias sin arrancar servicios:
+Crea ambos entornos e instala todas las dependencias. Requiere `python3.12` y `python3.10` en el sistema. Si los binarios tienen otro nombre, expórtalos antes:
 
 ```bash
-./run_all.sh --preflight-only
+PYTHON_WEB=python3.12 PYTHON_VISION=python3.10 bash install.sh
 ```
 
-Levantar la app en local, sin preparar streaming RTSP/WebRTC:
+## Arranque
 
 ```bash
+# Solo app web (sin streaming RTSP/WebRTC)
 ./run_all.sh
-```
 
-Levantar la app con streaming local usando `data/raw/videos/match3_1.mp4`:
-
-```bash
+# App web + streaming local con el vídeo configurado en INPUT_VIDEO_PATH
 ./run_all.sh streaming
-```
 
-Detener procesos gestionados por el launcher:
+# Validar dependencias sin arrancar servicios
+./run_all.sh --preflight-only
 
-```bash
+# Detener todos los procesos gestionados
 ./stop_all.sh
 ```
 
-## Servicios esperados
+## Servicios y puertos por defecto
 
-- Web Reflex: `http://localhost:9094`
-- Backend Reflex: `http://localhost:9095`
-- Timecutter: `http://localhost:8001`
-- Upload: `http://localhost:8002`
-- YouTube relay: `http://localhost:8003`
-- MediaMTX WebRTC: `http://localhost:8889/video/`
-- MQTT broker: `localhost:1883`
+| Servicio | URL |
+|---|---|
+| Dashboard web | `http://localhost:9094` |
+| Backend Reflex | `http://localhost:9095` |
+| Timecutter | `http://localhost:8001` |
+| Upload | `http://localhost:8002` |
+| YouTube relay | `http://localhost:8003` |
+| WebRTC preview | `http://localhost:8889/video/` |
+| RTSP | `rtsp://localhost:8554/video` |
+| MQTT broker | `localhost:1883` |
 
-Si alguno de esos puertos ya esta ocupado, `run_all.sh` intenta reasignar puertos dinamicos para los servicios HTTP y falla temprano en los puertos fijos del transporte.
+Si algún puerto HTTP está ocupado, `run_all.sh` reasigna dinámicamente. Los puertos fijos de transporte (8554, 8889, 1935) deben estar libres.
 
 ## Flujo del sistema
 
-1. MediaMTX recibe la fuente RTSP y expone el preview por WebRTC.
-2. La app web consume el preview, el estado del directo y las operaciones de arbitraje.
-3. `web.vision_bridge` mantiene un worker persistente de `vision`.
-4. `vision` devuelve anotaciones, bird's-eye, clasificacion y estado de calibracion.
-5. El microservicio de YouTube compone overlays, publica a RTMP y mantiene el buffer de arbitraje.
-6. MQTT sirve como canal local de coordinacion entre partes del stack.
-
-## Comandos utiles
-
-```bash
-make preflight
-make test
-make test-web
-make test-vision
-make check-imports
-make smoke-bridge
-make smoke-web-browser
-make clean-runtime
-make clean-results
-make clean-web-build
 ```
-
-## Modos de `run_all.sh`
-
-```text
-local
-streaming
---local
---streaming
---preflight-only
--h, --help
-```
-
-Ejemplos:
-
-```bash
-./run_all.sh
-./run_all.sh local
-./run_all.sh streaming
-./run_all.sh --preflight-only
+[Vídeo / RTSP]
+  → MediaMTX ──────────────────────────────► WebRTC preview → Browser
+  → YouTubeRelayService
+      → VisionBridgeClient (5 fps)
+          → vision.src.worker (Python 3.10)
+              → RTMPose-M (2D) + MotionBERT (3D)
+              → proyección en plano del campo
+              → decisión de fuera de juego
+              → bird's-eye overlay (JPEG/base64)
+      → FFmpeg → RTMP → YouTube
+      → RollingLiveBuffer (buffer 120 s, guardado bajo demanda)
+  → MQTT (graph/data) → GraficaState → gráfica en vivo
+  → DashboardRuntimeService → VideoState → UI calibración + arbitraje
 ```
 
 ## Variables de entorno principales
 
-- `VISION_PYTHON_EXECUTABLE`
-- `VISION_SOURCE_ID`
-- `VISION_ALLOW_GUI_IF_NEEDED`
-- `VISION_APPLY_LENS_CORRECTION`
-- `INPUT_VIDEO_PATH`
-- `INPUT_TARGET_SEC`
-- `SOURCE_RTSP_URL`
-- `YOUTUBE_STREAM_KEY`
-- `YOUTUBE_RTMP_URL`
-- `YOUTUBE_AUTO_START`
-- `YOUTUBE_SERVICE_PORT`
-- `TIMECUTTER_PORT`
-- `UPLOAD_PORT`
-- `MQTT_PORT`
-- `MEDIA_STREAM_PATH`
-- `MEDIA_WEBRTC_BASE_URL`
-- `LIVE_BUFFER_CATEGORY`
-- `ARBITRATION_BUFFER_CATEGORY`
-- `LIVE_BUFFER_PUBLISH_PUBLIC_CLIP`
-- `VISION_LIVE_MAX_PROCESS_FPS`
-- `PREVIEW_ENCODE_FPS`
-- `WEB_STATUS_POLL_SECONDS`
-- `WEB_LIBRARY_DEBOUNCE_MS`
+| Variable | Descripción |
+|---|---|
+| `INPUT_VIDEO_PATH` | Ruta al vídeo local de entrada |
+| `INPUT_TARGET_SEC` | Segundo inicial del análisis |
+| `SOURCE_RTSP_URL` | URL RTSP de la fuente en vivo |
+| `VISION_PYTHON_EXECUTABLE` | Ruta al intérprete de visión (por defecto `vision/venv/bin/python`) |
+| `VISION_APPLY_LENS_CORRECTION` | `1` para aplicar corrección de lente |
+| `VISION_LIVE_MAX_PROCESS_FPS` | Frecuencia máxima de análisis en vivo (por defecto 5) |
+| `YOUTUBE_STREAM_KEY` | Clave de retransmisión a YouTube |
+| `YOUTUBE_AUTO_START` | `1` para iniciar el relay al arrancar |
+| `MQTT_PORT` | Puerto del broker (por defecto 1883) |
 
-`run_all.sh` define la fuente operativa unica del sistema y exporta:
+`run_all.sh` persiste la configuración efectiva en `.run/last_env.sh` tras cada arranque.
 
-- `INPUT_VIDEO_PATH`
-- `INPUT_TARGET_SEC`
-
-Si el fichero configurado no existe, el launcher falla antes de arrancar servicios.
-
-El launcher persiste parte de la ultima configuracion efectiva en `.run/last_env.sh`.
-
-## Validacion automatizada
-
-Smoke end-to-end con Firefox headless:
+## Comandos de desarrollo
 
 ```bash
-make smoke-web-browser
+make preflight          # valida runtimes y módulos críticos
+make test               # todos los tests
+make test-web           # solo tests del subsistema web
+make test-vision        # solo tests del subsistema de visión
+make check-imports      # verifica imports de ambos runtimes
+make smoke-bridge       # smoke del bridge visión↔web
+make smoke-web-browser  # smoke end-to-end con Firefox headless
+make clean-runtime      # elimina .run/, .states/ y caches
+make clean-results      # elimina data/results/
+make clean-web-build    # elimina web/Web/.web/
 ```
 
-Artefactos generados:
-
-- `.run/logs/`: logs de arranque y servicios.
-- `.run/manual_validation/`: capturas y resultados del smoke de navegador.
-
-Requisitos locales del smoke:
-
-- Firefox accesible desde `FIREFOX_BINARY` o desde el sistema.
-- `geckodriver` accesible desde `GECKODRIVER` o una ruta conocida.
-- `selenium` instalado en `./.venv`.
+El smoke de navegador requiere Firefox y `geckodriver` accesibles en el sistema (o en `FIREFOX_BINARY` / `GECKODRIVER`).
