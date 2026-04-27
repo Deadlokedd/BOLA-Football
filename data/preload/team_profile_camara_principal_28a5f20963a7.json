@@ -6,44 +6,37 @@
   "team_profile": {
     "attack_direction": -1,
     "team_a_color_ab": [
-      138.15394592285156,
-      102.75249481201172
+      134.75592041015625,
+      116.38723754882812
     ],
     "team_b_color_ab": [
-      127.58213806152344,
-      168.980712890625
+      128.04100036621094,
+      163.14108276367188
     ],
-    "team_a_radius": 24.292409896850582,
-    "team_b_radius": 25.70623798370361,
+    "team_a_radius": 18.78232383728027,
+    "team_b_radius": 18.071427822113037,
     "team_a_mean_rgb": [
-      139,
-      140,
-      173
+      153,
+      150,
+      166
     ],
     "team_b_mean_rgb": [
-      205,
-      186,
-      133
+      206,
+      190,
+      154
     ],
     "referee_color_ab": [
-      118.6065902709961,
-      138.57557678222656
+      131.5,
+      134.43478393554688
     ],
-    "referee_radius": 9.510192298889159,
-    "goalkeeper_defender_color_ab": [
-      145.4498291015625,
-      142.7894744873047
-    ],
-    "goalkeeper_defender_radius": 9.510192298889159,
+    "referee_radius": 6.418612194061279,
+    "goalkeeper_defender_color_ab": null,
+    "goalkeeper_defender_radius": null,
     "referee_mean_rgb": [
-      162,
-      179,
-      159
+      172,
+      170,
+      178
     ],
-    "goalkeeper_defender_mean_rgb": [
-      201,
-      171,
-      167
-    ]
+    "goalkeeper_defender_mean_rgb": null
   }
 }
