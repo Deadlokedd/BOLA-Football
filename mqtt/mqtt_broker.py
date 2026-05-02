@@ -1,4 +1,6 @@
 import asyncio
+import logging
+import os
 
 from amqtt.broker import Broker
 
@@ -6,7 +8,7 @@ config = {
     "listeners": {
         "default": {
             "type": "tcp",
-            "bind": "0.0.0.0:1883",
+            "bind": f"0.0.0.0:{int(os.getenv('MQTT_PORT', '1883'))}",
         }
     },
     "sys_interval": 10,
@@ -16,20 +18,26 @@ config = {
 }
 
 
+log = logging.getLogger(__name__)
+
+
 async def start_broker():
-    
     broker = Broker(config)
     try:
         await broker.start()
-        print("--- Broker amqtt iniciado (Compatible con Python 3.13) ---")
+        log.info("Broker amqtt iniciado")
         while True:
             await asyncio.sleep(1)
-    except Exception as e:
-        print(f"Error: {e}")
+    except Exception:
+        log.exception("Error ejecutando el broker MQTT")
 
 
 if __name__ == "__main__":
+    logging.basicConfig(
+        level=os.getenv("LOG_LEVEL", "INFO"),
+        format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
+    )
     try:
         asyncio.run(start_broker())
     except KeyboardInterrupt:
-        print("Broker detenido por el usuario.")
+        log.info("Broker detenido por el usuario.")

@@ -1,16 +1,34 @@
-./mediamtx 
+# MediaMTX
 
- ffmpeg -re -f lavfi -i testsrc=size=1280x720:rate=30 -c:v libx264 -preset veryfast -tune zerolatency -pix_fmt yuv420p -g 30 -f rtsp rtsp://localhost:8554/test
+MediaMTX es el servidor de transporte del stack web. Su papel actual es:
 
- en el navegador: http://localhost:8889/raspi2/
+- recibir la fuente RTSP local
+- servir el preview principal de la web por WebRTC
+- mantener la API y puertos del transporte en local
 
- Utilizamos WebRTC que tiene una latencia mucho menor que HLS con un delay de varios segundos
+## Arranque
 
- MediaMTX puede grabar automaticamente los streams, sin necesidad de usar mqtt (puede tener otras funciones)
+```bash
+./mediamtx
+```
 
+Preview principal por WebRTC:
 
-ffmpeg -re -f lavfi -i testsrc2=size=640x360:rate=30 -c:v libx264 -preset ultrafast -tune zerolatency -pix_fmt yuv420p -g 30 -f rtsp rtsp://localhost:8554/raspi2
+```text
+http://localhost:8889/video/
+```
 
-ffmpeg -re -f lavfi -i testsrc=size=640x360:rate=30 -c:v libx264 -preset ultrafast -tune zerolatency -pix_fmt yuv420p -g 30 -f rtsp rtsp://localhost:8554/raspi1
+## Prueba rápida con ffmpeg
 
+```bash
+ffmpeg -re -f lavfi -i testsrc=size=1280x720:rate=30 \
+  -c:v libx264 -preset veryfast -tune zerolatency -pix_fmt yuv420p -g 30 \
+  -f rtsp rtsp://localhost:8554/video
+```
+
+## Notas
+
+- La web usa WebRTC como preview principal.
+- El MJPEG del relay de YouTube queda solo como fallback de diagnóstico.
+- `pystream.py` ya no forma parte de la ruta operativa del proyecto.
 
