@@ -1,0 +1,9 @@
+numpy==1.26.4
+opencv-contrib-python==4.13.0.92
+matplotlib==3.10.7
+scikit-learn==1.8.0
+scipy==1.16.3
+ultralytics==8.4.33
+torch==2.2.2
+torchvision==0.17.2
+pillow==12.2.0
