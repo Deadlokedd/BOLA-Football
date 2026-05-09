@@ -1,0 +1,49 @@
+{
+  "frame_space": "raw",
+  "intrinsics_signature": null,
+  "intrinsics_source": null,
+  "source_id": null,
+  "team_profile": {
+    "attack_direction": -1,
+    "team_a_color_ab": [
+      158.05775451660156,
+      140.4604949951172
+    ],
+    "team_b_color_ab": [
+      129.61642456054688,
+      102.89749908447266
+    ],
+    "team_a_radius": 15.601869392395018,
+    "team_b_radius": 9.800154113769532,
+    "team_a_mean_rgb": [
+      108,
+      72,
+      68
+    ],
+    "team_b_mean_rgb": [
+      89,
+      107,
+      127
+    ],
+    "referee_color_ab": [
+      111.30071258544922,
+      159.8063201904297
+    ],
+    "referee_radius": 3.2089335918426514,
+    "goalkeeper_defender_color_ab": [
+      120.3172607421875,
+      158.14466857910156
+    ],
+    "goalkeeper_defender_radius": 3.2089335918426514,
+    "referee_mean_rgb": [
+      96,
+      103,
+      71
+    ],
+    "goalkeeper_defender_mean_rgb": [
+      131,
+      129,
+      87
+    ]
+  }
+}

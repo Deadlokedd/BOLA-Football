@@ -37,11 +37,18 @@ _COLOR_ATTACKER = COLOR_RED
 _COLOR_DEFENDER = COLOR_BLUE
 _COLOR_KEY_DEFENDER = PALETTE.accent_yellow
 _COLOR_OFFSIDE = COLOR_RED
+_COLOR_OFFSIDE_FRAME = (0, 0, 255)  # pure vivid red (BGR)
 _COLOR_ONSIDE = PALETTE.accent_green
 _BIRDS_EYE_OFFSIDE_LINE_THICKNESS = 5
-_BIRDS_EYE_PLAYER_RADIUS = 8
-_BIRDS_EYE_KEY_DEFENDER_RADIUS = 10
+_BIRDS_EYE_PLAYER_RADIUS = 21
+_BIRDS_EYE_KEY_DEFENDER_RADIUS = 21
 _BIRDS_EYE_KEY_RING_GAP = 6
+
+
+def _any_offside(offside_decision: OffsideDecision | None) -> bool:
+    if offside_decision is None:
+        return False
+    return any(s.is_offside for s in offside_decision.attackers.values())
 
 
 def draw_frame(
@@ -51,6 +58,7 @@ def draw_frame(
     labels: Sequence[str | None] | None = None,
     offside_decision: OffsideDecision | None = None,
     attack_direction: int = 1,
+    show_attacker_tags: bool = True,
 ) -> np.ndarray:
     """Render the annotated camera frame."""
     inverse_homography = np.linalg.inv(homography)
@@ -60,6 +68,7 @@ def draw_frame(
     occlusion_mask = _build_player_occlusion_mask(image.shape[:2], players)
 
     labels_active = labels is not None and offside_decision is not None
+    has_offside = _any_offside(offside_decision)
     key_defender_index = (
         offside_decision.last_defender_index if offside_decision is not None else -1
     )
@@ -80,7 +89,7 @@ def draw_frame(
         ]
         if len(image_points) >= 2:
             points = np.array(image_points, dtype=np.int32).reshape(-1, 1, 2)
-            cv2.polylines(offside_overlay, [points], False, _COLOR_OFFSIDE, 3, cv2.LINE_8)
+            cv2.polylines(offside_overlay, [points], False, _COLOR_OFFSIDE_FRAME, 6, cv2.LINE_8)
 
     for player in players:
         label = _label_for_player(labels, player.index)
@@ -90,8 +99,14 @@ def draw_frame(
         ):
             continue
 
-        is_key_defender = labels_active and player.index == key_defender_index
-        color = _player_color(player.index, label, is_key_defender, labels_active)
+        attacker_state = attackers.get(player.index)
+        is_offside_attacker = (
+            labels_active
+            and label == settings.ATTACKING_TEAM_LABEL
+            and attacker_state is not None
+            and attacker_state.is_offside
+        )
+        color = _player_color(player.index, label, is_offside_attacker, labels_active)
 
         ring = _player_ground_ring_on_frame(
             homography,
@@ -101,9 +116,9 @@ def draw_frame(
             margin_m=0.35,
         )
         if ring is not None:
-            thickness = 4 if is_key_defender else 2
+            thickness = 6 if is_offside_attacker else 3
             cv2.polylines(ring_overlay, [ring], True, color, thickness, cv2.LINE_8)
-            if is_key_defender:
+            if is_offside_attacker:
                 key_ring = _player_ground_ring_on_frame(
                     homography,
                     inverse_homography,
@@ -147,14 +162,17 @@ def draw_frame(
         cv2.circle(canvas, max_px, 5, point_color, -1, cv2.LINE_AA)
         cv2.circle(canvas, max_px, 5, PALETTE.white, 1, cv2.LINE_8)
 
-        if labels_active and label == settings.ATTACKING_TEAM_LABEL:
+        if show_attacker_tags and labels_active and label == settings.ATTACKING_TEAM_LABEL:
             attacker_state = attackers.get(player.index)
             if attacker_state is not None:
+                x0_b, _y0_b, x1_b, y1_b = bbox_to_ints(player.bbox)
+                cx = (x0_b + x1_b) // 2
                 _draw_state_tag(
                     canvas,
-                    max_px,
+                    (cx, y1_b + 6),
                     attacker_state.is_offside,
                     onside_color=(20, 150, 20),
+                    emphasis="frame_label",
                 )
 
     return canvas
@@ -181,6 +199,7 @@ def draw_birds_eye(
     _draw_pitch_lines(canvas, pixels_per_metre, margin, canvas_height)
 
     labels_active = labels is not None and offside_decision is not None
+    has_offside = _any_offside(offside_decision)
     key_defender_index = (
         offside_decision.last_defender_index if offside_decision is not None else -1
     )
@@ -222,8 +241,14 @@ def draw_birds_eye(
         ):
             continue
 
-        is_key_defender = labels_active and player.index == key_defender_index
-        color = _player_color(player.index, label, is_key_defender, labels_active)
+        attacker_state = attackers.get(player.index)
+        is_offside_attacker = (
+            labels_active
+            and label == settings.ATTACKING_TEAM_LABEL
+            and attacker_state is not None
+            and attacker_state.is_offside
+        )
+        color = _player_color(player.index, label, is_offside_attacker, labels_active)
 
         point_name = player.leading_projected_keypoint_name(effective_attack_direction)
         pitch_xy = player.projected_keypoints[point_name]
@@ -238,13 +263,13 @@ def draw_birds_eye(
         )
         base_radius = (
             _BIRDS_EYE_KEY_DEFENDER_RADIUS
-            if is_key_defender
+            if is_offside_attacker
             else _BIRDS_EYE_PLAYER_RADIUS
         )
         radius = max(2, int(round(base_radius * max(player_radius_scale, 0.1))))
         cv2.circle(canvas, (col, row), radius, color, -1)
         cv2.circle(canvas, (col, row), radius, (0, 0, 0), 2, cv2.LINE_AA)
-        if is_key_defender:
+        if is_offside_attacker:
             cv2.circle(
                 canvas,
                 (col, row),
@@ -549,12 +574,12 @@ def _draw_pitch_lines(
 def _player_color(
     player_index: int,
     label: str | None,
-    is_key_defender: bool,
+    is_offside_attacker: bool,
     labels_active: bool,
 ) -> tuple[int, int, int]:
     if not labels_active:
         return _PLAYER_COLORS[player_index % len(_PLAYER_COLORS)]
-    if is_key_defender:
+    if is_offside_attacker:
         return _COLOR_KEY_DEFENDER
     if label == settings.ATTACKING_TEAM_LABEL:
         return _COLOR_ATTACKER
@@ -584,21 +609,34 @@ def _draw_state_tag(
     tag = "OFF" if is_offside else "ON"
     background = _COLOR_OFFSIDE if is_offside else onside_color
     theme = render_theme_for_canvas(canvas)
-    if emphasis == "large":
+    if emphasis == "frame_label":
+        font_px = theme.font_px(28 if is_offside else 20)
+        pad_x = theme.px(14 if is_offside else 9)
+        pad_y = theme.px(9 if is_offside else 6)
+        place_below = True
+    elif emphasis == "large":
         font_px = theme.font_px(18 if is_offside else 16)
         pad_x = theme.px(10 if is_offside else 8)
         pad_y = theme.px(6 if is_offside else 5)
+        place_below = False
     else:
         font_px = theme.font_px(15 if is_offside else 13)
         pad_x = theme.px(8 if is_offside else 6)
         pad_y = theme.px(5 if is_offside else 4)
+        place_below = False
     text_width, text_height = measure_raster_text(tag, font_px=font_px, weight="bold")
-    x0 = anchor[0]
-    y0 = max(theme.px(8), anchor[1] - text_height - pad_y * 2)
+    box_w = text_width + pad_x * 2
+    box_h = text_height + pad_y * 2
+    if place_below:
+        x0 = anchor[0] - box_w // 2
+        y0 = anchor[1]
+    else:
+        x0 = anchor[0]
+        y0 = max(theme.px(8), anchor[1] - box_h)
     draw_panel(
         canvas,
         (x0, y0),
-        (text_width + pad_x * 2, text_height + pad_y * 2),
+        (box_w, box_h),
         fill_color=background,
         alpha=0.98,
         border_color=None,

@@ -116,12 +116,19 @@ def preview_frozen() -> Response:
 
 @app.get("/calibration/result/{artifact_name}")
 def calibration_result_image(artifact_name: str) -> Response:
-    if artifact_name not in {"homography_plane.jpg", "teams_cluster.jpg"}:
+    allowed = {
+        "homography_plane.jpg": "image/jpeg",
+        "homography_plane.png": "image/png",
+        "teams_cluster.jpg": "image/jpeg",
+        "teams_cluster.png": "image/png",
+    }
+    media_type = allowed.get(artifact_name)
+    if media_type is None:
         raise HTTPException(status_code=404, detail="Artefacto de calibración no soportado.")
     payload = relay_service.calibration_result_image_bytes(artifact_name)
     if payload is None:
         raise HTTPException(status_code=404, detail="El artefacto solicitado no está disponible.")
-    return Response(content=payload, media_type="image/jpeg")
+    return Response(content=payload, media_type=media_type)
 
 
 @app.post("/freeze-frame", response_model=FreezeFrameResponse)

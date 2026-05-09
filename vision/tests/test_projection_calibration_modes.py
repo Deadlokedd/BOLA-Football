@@ -84,6 +84,7 @@ class ProjectionAndCalibrationModeTest(unittest.TestCase):
         session.calibration = CameraCalibration(
             homography=np.eye(3, dtype=np.float32),
             camera_center=np.array((0.0, 0.0), dtype=np.float32),
+            camera_center_3d=np.array((0.0, 0.0, 10.0), dtype=np.float64),
             pitch_pairs=[],
         )
         session.frame_result = FrameProcessingResult(frame=frame, players=players)
@@ -117,20 +118,35 @@ class ProjectionAndCalibrationModeTest(unittest.TestCase):
         )
         self.assertIsNotNone(session.team_profile)
 
-    def test_project_ground_point_keeps_best_candidate_without_exact_intersection(self) -> None:
+    def test_project_ground_point_pulls_apparent_point_back_by_height_ratio(self) -> None:
+        # Keypoint at half the camera height: ground footprint sits halfway between
+        # camera footprint and the homography-based apparent point.
         projected = project_ground_point(
-            camera_center=np.array((0.0, 0.0), dtype=np.float32),
-            anchor_pitch_xy=np.array((1.0, 0.0), dtype=np.float32),
-            apparent_ground_point=np.array((1.0, 1.0), dtype=np.float32),
-            planar_distance=0.4,
+            camera_center_xy=np.array((0.0, 0.0), dtype=np.float64),
+            camera_height_m=10.0,
+            apparent_ground_point=np.array((10.0, 0.0), dtype=np.float64),
+            keypoint_height_m=5.0,
         )
 
-        self.assertTrue(np.allclose(projected, np.array((0.5, 0.5), dtype=np.float32)))
+        self.assertTrue(np.allclose(projected, np.array((5.0, 0.0), dtype=np.float32)))
+
+    def test_project_ground_point_falls_back_for_ground_level_keypoints(self) -> None:
+        # A keypoint already on the ground keeps the homography projection.
+        apparent = np.array((4.0, 7.0), dtype=np.float64)
+        projected = project_ground_point(
+            camera_center_xy=np.array((0.0, 0.0), dtype=np.float64),
+            camera_height_m=10.0,
+            apparent_ground_point=apparent,
+            keypoint_height_m=0.0,
+        )
+
+        self.assertTrue(np.allclose(projected, apparent.astype(np.float32)))
 
     def test_project_players_keeps_relevant_non_ankle_keypoints(self) -> None:
         calibration = CameraCalibration(
             homography=np.eye(3, dtype=np.float32),
             camera_center=np.array((0.0, 0.0), dtype=np.float32),
+            camera_center_3d=np.array((0.0, 0.0, 10.0), dtype=np.float64),
             pitch_pairs=[],
         )
         keypoints_2d = np.zeros((1, 133, 2), dtype=np.float32)

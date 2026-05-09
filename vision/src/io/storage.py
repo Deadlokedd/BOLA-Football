@@ -17,8 +17,8 @@ from . import paths
 
 
 CALIBRATION_ARTIFACT_NAMES = (
-    "homography_plane.jpg",
-    "teams_cluster.jpg",
+    "homography_plane.png",
+    "teams_cluster.png",
 )
 
 
@@ -139,8 +139,8 @@ class ProjectStorage:
         birds_eye: np.ndarray,
     ) -> None:
         """Save generated images."""
-        _save_image(self.visualizations_dir / "annotated_frame.jpg", annotated_frame)
-        _save_image(self.visualizations_dir / "birds_eye.jpg", birds_eye)
+        _save_image(self.visualizations_dir / "annotated_frame.png", annotated_frame)
+        _save_image(self.visualizations_dir / "birds_eye.png", birds_eye)
 
     def save_debug_visualizations(self, images: dict[str, np.ndarray]) -> None:
         """Save auxiliary debug images under the debug output directory."""
@@ -200,6 +200,18 @@ class ProjectStorage:
             _to_json_compatible(decision),
             self.results_json_dir / "offside_decision.json",
         )
+
+    def save_team_labels(
+        self,
+        players: Sequence[PlayerProjection],
+        labels: Sequence[str | None],
+    ) -> None:
+        """Save per-player team labels as a JSON result."""
+        payload = [
+            {"player_index": player.index, "label": label}
+            for player, label in zip(players, labels, strict=False)
+        ]
+        _save_json(payload, self.results_json_dir / "team_labels.json")
 
 
 def _reset_directory(path: Path) -> None:

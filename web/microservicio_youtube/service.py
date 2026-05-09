@@ -35,7 +35,6 @@ from .processor import process_frame_payload
 from .video_ops import (
     build_preview_placeholder,
     compose_with_overlay,
-    draw_debug_labels,
     encode_preview_frame,
     normalize_frame,
 )
@@ -747,7 +746,7 @@ class YouTubeRelayService:
     ) -> dict[str, str]:
         service_base_url = self.settings.resolved_service_base_url()
         return {
-            artifact_name.removesuffix(".jpg"): (
+            Path(artifact_name).stem: (
                 f"{service_base_url}/calibration/result/{artifact_name}?t={cache_token}"
             )
             for artifact_name in artifact_names
@@ -998,13 +997,6 @@ class YouTubeRelayService:
                     )
                 else:
                     overlay_rect = None
-
-            output_frame = draw_debug_labels(
-                output_frame,
-                source_seq=source_seq,
-                processed_seq=processed_seq,
-                overlay_rect=overlay_rect,
-            )
 
             self._maybe_update_output_frame(output_frame, source_seq=source_seq)
 

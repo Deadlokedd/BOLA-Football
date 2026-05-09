@@ -325,6 +325,7 @@ class WorkflowSession:
             camera_matrix=self.resolved_camera_matrix,
             dist_coeffs=self.calibration_dist_coeffs,
             pitch_pairs=self.pitch_pairs,
+            refine_focal_from_homography=self.intrinsics is None,
         )
         self.attack_direction = infer_attack_direction_from_pitch_pairs(self.pitch_pairs)
         self.pipeline.set_calibration(self.calibration)
@@ -507,6 +508,22 @@ class WorkflowSession:
         if not include_debug_artifacts:
             self.debug_images = None
             return
+        annotated_frame_clean = draw_frame(
+            result.frame,
+            self.render_players,
+            self.calibration.homography,
+            labels=self.labels,
+            offside_decision=self.offside_decision,
+            attack_direction=self.attack_direction,
+            show_attacker_tags=False,
+        )
+        birds_eye_clean = draw_birds_eye(
+            self.render_players,
+            labels=self.labels,
+            offside_decision=self.offside_decision,
+            attack_direction=self.attack_direction,
+            show_attacker_tags=False,
+        )
         self.debug_images = render_projection_debug_artifacts(
             result.frame,
             self.render_players,
@@ -543,7 +560,7 @@ class WorkflowSession:
             attacking_cluster_id=self.attacking_cluster_id,
         )
         if cluster_debug_snapshot is not None:
-            self.debug_images["teams_cluster_map.jpg"] = draw_team_cluster_debug_map(
+            self.debug_images["teams_cluster_map.png"] = draw_team_cluster_debug_map(
                 cluster_debug_snapshot
             )
         if (
@@ -551,10 +568,12 @@ class WorkflowSession:
             and self.raw_reference_frame is not None
             and self.reference_frame is not None
         ):
-            self.debug_images["undistort_comparison.jpg"] = _build_undistort_comparison_image(
+            self.debug_images["undistort_comparison.png"] = _build_undistort_comparison_image(
                 self.raw_reference_frame,
                 self.reference_frame,
             )
+        self.debug_images["annotated_frame_clean.png"] = annotated_frame_clean
+        self.debug_images["birds_eye_clean.png"] = birds_eye_clean
 
     def save_outputs(self) -> None:
         """Persist the current session state and generated images."""
@@ -566,7 +585,10 @@ class WorkflowSession:
 
         self.storage.save_pitch_pairs(self.pitch_pairs, **self.cache_metadata)
         self.storage.save_player_projections(self.frame_result.players)
+        self.storage.save_team_labels(self.frame_result.players, self.labels)
         self.storage.save_offside_decision(self.offside_decision)
+        if self.team_profile is not None:
+            self.save_team_profile()
         self.storage.save_visualizations(self.annotated_frame, self.birds_eye)
         self.storage.save_debug_visualizations(self.debug_images)
 

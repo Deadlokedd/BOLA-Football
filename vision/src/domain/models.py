@@ -60,7 +60,13 @@ class CameraCalibration:
 
     homography: np.ndarray
     camera_center: np.ndarray
+    camera_center_3d: np.ndarray
     pitch_pairs: list[PitchPair] = field(default_factory=list)
+
+    @property
+    def camera_height(self) -> float:
+        """Camera height above the pitch plane in metres."""
+        return float(self.camera_center_3d[2])
 
 
 @dataclass(slots=True)
@@ -122,6 +128,7 @@ class PlayerProjection:
     bbox_score: float
     keypoint_scores_body17: np.ndarray | None = None
     projection_debug: PlayerProjectionDebug | None = None
+    keypoints_3d_h36m: np.ndarray | None = None
 
     def leading_projected_x(self, attack_direction: int = 1) -> float:
         """Return the projected X coordinate that is most advanced in the play direction."""

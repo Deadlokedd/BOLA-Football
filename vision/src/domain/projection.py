@@ -4,58 +4,40 @@ from __future__ import annotations
 
 import numpy as np
 
-from . import settings
-
 
 def project_ground_point(
-    camera_center: np.ndarray,
-    anchor_pitch_xy: np.ndarray,
+    camera_center_xy: np.ndarray,
+    camera_height_m: float,
     apparent_ground_point: np.ndarray,
-    planar_distance: float,
+    keypoint_height_m: float,
 ) -> np.ndarray:
-    """Project a 3D body keypoint onto the pitch surface."""
-    camera_center = np.asarray(camera_center, dtype=np.float64)
-    anchor = np.asarray(anchor_pitch_xy, dtype=np.float64)
-    apparent = np.asarray(apparent_ground_point, dtype=np.float64)
-    planar_distance = float(planar_distance)
+    """Project an elevated keypoint onto the pitch by similar triangles.
 
-    # Multiple 2D foot landmarks may share the same H36M 3D joint. In that case,
-    # any tiny apparent displacement is just image noise and should collapse to the anchor.
-    if planar_distance <= settings.PROJECTION_ZERO_DISTANCE_EPS_M:
-        return anchor.astype(np.float32)
+    The image ray from the camera centre through the keypoint pixel hits
+    Z=0 at ``apparent_ground_point`` (the homography of the pixel). The
+    keypoint's true ground footprint sits on the segment from the camera
+    footprint to that apparent point, scaled by the camera/keypoint heights:
 
-    ray = apparent - camera_center
-    origin_offset = camera_center - anchor
+        G_xy = C_xy + ((H - h) / H) * (P_xy - C_xy)
+    """
+    camera_xy = np.asarray(camera_center_xy, dtype=np.float64).reshape(2)
+    apparent = np.asarray(apparent_ground_point, dtype=np.float64).reshape(2)
+    height = float(camera_height_m)
+    keypoint_height = float(keypoint_height_m)
 
-    a = ray @ ray
-    b = 2.0 * (ray @ origin_offset)
-    c = (origin_offset @ origin_offset) - planar_distance**2
+    if not np.isfinite(height) or height <= 0.0:
+        # Degenerate camera pose; fall back to the homography projection.
+        return apparent.astype(np.float32)
 
-    if a < 1e-10:
-        return anchor.astype(np.float32)
+    if not np.isfinite(keypoint_height) or abs(keypoint_height) < 1e-4:
+        # Keypoint is essentially on the ground, the homography already gives the answer.
+        return apparent.astype(np.float32)
 
-    def point_at(t_value: float) -> np.ndarray:
-        return camera_center + float(t_value) * ray
+    if keypoint_height >= height:
+        # Keypoint reported above the camera (impossible for a stadium camera).
+        # Clamp to a minimum-positive ratio to avoid sign flips.
+        keypoint_height = max(0.0, height - 1e-3)
 
-    def radial_error(t_value: float) -> float:
-        candidate = point_at(t_value)
-        return abs(float(np.linalg.norm(candidate - anchor)) - planar_distance)
-
-    t_closest = float(np.clip(-b / (2.0 * a), 0.0, 1.0))
-    candidates = {0.0, 1.0, t_closest}
-
-    discriminant = b**2 - 4 * a * c
-    if discriminant >= 0.0:
-        sqrt_discriminant = float(np.sqrt(discriminant))
-        t1 = (-b + sqrt_discriminant) / (2.0 * a)
-        t2 = (-b - sqrt_discriminant) / (2.0 * a)
-        for t_value in (t1, t2):
-            if 0.0 <= t_value <= 1.0:
-                candidates.add(float(t_value))
-
-    best_t = min(
-        candidates,
-        key=lambda t_value: (radial_error(t_value), abs(1.0 - float(t_value))),
-    )
-    projected = point_at(best_t)
+    ratio = (height - keypoint_height) / height
+    projected = camera_xy + ratio * (apparent - camera_xy)
     return projected.astype(np.float32)

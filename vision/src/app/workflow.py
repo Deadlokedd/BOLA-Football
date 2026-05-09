@@ -18,4 +18,6 @@ def run(*, apply_lens_correction: bool = True) -> None:
     completed = run_workflow_window(session)
     if not completed:
         raise RuntimeError("El asistente se cerró antes de completar el flujo.")
+    log_step(log, "Saving results")
+    session.finalize()
     log.info("Workflow completed successfully.")

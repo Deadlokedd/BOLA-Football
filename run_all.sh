@@ -14,7 +14,7 @@ STARTED_SERVICES=()
 RESERVED_PORTS=()
 
 # Fuente operativa unica del proyecto.
-INPUT_VIDEO_PATH="${ROOT_DIR}/data/raw/videos/04_15_05_15_campo_mosende.mp4"
+INPUT_VIDEO_PATH="${ROOT_DIR}/data/raw/videos/crop_iphone_sdr.mp4"
 INPUT_TARGET_SEC="91"
 
 usage() {

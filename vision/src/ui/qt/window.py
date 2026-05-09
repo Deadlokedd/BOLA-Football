@@ -632,7 +632,7 @@ class CalibrationPage(WorkflowPage):
         super().__init__(
             session,
             title="Calibración",
-            subtitle="Selecciona un punto del mapa, colócalo en el frame y ajusta la homografía hasta que el error y las líneas del campo queden coherentes.",
+            subtitle="Selecciona un punto del mapa, colócalo en el frame y ajusta la homografía hasta que las líneas del campo queden coherentes.",
         )
         self._applied_source: str | None = None
         self.selections: list[PitchPair] = []
@@ -1011,38 +1011,15 @@ class CalibrationPage(WorkflowPage):
             self.status_label.clear()
             self.status_label.hide()
 
+        self.quality_bar.hide()
+        self.quality_bar.set_error(None)
+        self.quality_hint_label.hide()
+        self.quality_hint_label.clear()
+
         detail_sections: list[str] = []
         if self.review_error is not None:
-            self.quality_bar.hide()
-            self.quality_bar.set_error(None)
-            self.quality_hint_label.hide()
-            self.quality_hint_label.clear()
             detail_sections.append(f"<b>Homografía</b><br>No se pudo calcular.<br>{self.review_error}")
-        elif self.review is not None:
-            self.quality_bar.set_error(self.review.mean_error_px)
-            self.quality_bar.show()
-            can_accept = self.review.mean_error_px < 10.0
-            if self.review.mean_error_px < 5.0:
-                quality_hint = "Listo para continuar."
-                hint_color = qcolor_from_bgr(PALETTE.accent_green).name()
-            elif self.review.mean_error_px < 10.0:
-                quality_hint = "Se recomienda reducir el error antes de continuar."
-                hint_color = qcolor_from_bgr(PALETTE.accent_warning).name()
-            else:
-                quality_hint = "Ajusta los puntos hasta bajar de 10 px para continuar."
-                hint_color = qcolor_from_bgr(PALETTE.accent_red).name()
-            self.quality_hint_label.setStyleSheet(
-                f"font-size: {TYPOGRAPHY.small_px}px; font-style: italic; color: {hint_color};"
-                "padding-top: 0px; margin-top: 0px;"
-            )
-            self.quality_hint_label.setText(quality_hint)
-            self.quality_hint_label.show()
-            detail_sections.append("<b>Error</b>")
-        else:
-            self.quality_bar.hide()
-            self.quality_bar.set_error(None)
-            self.quality_hint_label.hide()
-            self.quality_hint_label.clear()
+        elif self.review is None:
             detail_sections.append(
                 f"<b>Homografía</b><br>Se calcula al confirmar 4 puntos. "
                 f"Confirmados: {len(self.selections)}/4"

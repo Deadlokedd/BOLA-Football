@@ -182,7 +182,9 @@ class OffsidePipeline:
                 continue
             anchor_name, anchor_pixel, anchor_score, anchor_3d_index = anchor_selection
             anchor_pitch_xy = transform_point(calibration.homography, anchor_pixel)
-            base_x, _, base_z = keypoints_3d[anchor_3d_index]
+            anchor_3d = np.asarray(keypoints_3d[anchor_3d_index], dtype=np.float64)
+            camera_height = calibration.camera_height
+            camera_footprint_xy = calibration.camera_center_3d[:2]
 
             projected_keypoints: dict[str, np.ndarray] = {}
             keypoint_debug: dict[str, ProjectedKeypointDebug] = {}
@@ -198,15 +200,18 @@ class OffsidePipeline:
                 else:
                     keypoint_score = float(keypoint_scores_2d_h36m[keypoint_index_2d])
                     image_point_xy = keypoints_2d_h36m[keypoint_index_2d]
-                keypoint_3d = keypoints_3d[keypoint_index_3d]
+                keypoint_3d = np.asarray(keypoints_3d[keypoint_index_3d], dtype=np.float64)
                 apparent_ground_point = transform_point(
                     calibration.homography,
                     image_point_xy,
                 )
-                planar_distance = np.hypot(
-                    float(keypoint_3d[0] - base_x),
-                    float(keypoint_3d[2] - base_z),
-                )
+                # MMPose H36M lifter already outputs gravity-aligned, root-relative
+                # 3D keypoints in metres with Z up. The keypoint height above the
+                # anchor (which is on the pitch) is just the Z-difference.
+                delta_pose = keypoint_3d - anchor_3d
+                keypoint_height_m = float(delta_pose[2])
+                planar_distance = float(np.hypot(delta_pose[0], delta_pose[1]))
+
                 if keypoint_score < settings.KEYPOINT_SCORE_THRESHOLD:
                     keypoint_debug[keypoint_name] = ProjectedKeypointDebug(
                         name=keypoint_name,
@@ -214,17 +219,17 @@ class OffsidePipeline:
                         image_point_xy=image_point_xy.astype(np.float32),
                         apparent_pitch_xy=apparent_ground_point.astype(np.float32),
                         projected_pitch_xy=None,
-                        planar_distance_m=float(planar_distance),
+                        planar_distance_m=planar_distance,
                         used=False,
                         skip_reason="score_below_threshold",
                     )
                     continue
 
                 projected_ground_point = project_ground_point(
-                    calibration.camera_center,
-                    anchor_pitch_xy,
+                    camera_footprint_xy,
+                    camera_height,
                     apparent_ground_point,
-                    planar_distance,
+                    keypoint_height_m,
                 )
                 if not np.all(np.isfinite(projected_ground_point)):
                     keypoint_debug[keypoint_name] = ProjectedKeypointDebug(
@@ -233,7 +238,7 @@ class OffsidePipeline:
                         image_point_xy=image_point_xy.astype(np.float32),
                         apparent_pitch_xy=apparent_ground_point.astype(np.float32),
                         projected_pitch_xy=None,
-                        planar_distance_m=float(planar_distance),
+                        planar_distance_m=planar_distance,
                         used=False,
                         skip_reason="projection_invalid",
                     )
@@ -246,7 +251,7 @@ class OffsidePipeline:
                     image_point_xy=image_point_xy.astype(np.float32),
                     apparent_pitch_xy=apparent_ground_point.astype(np.float32),
                     projected_pitch_xy=projected_ground_point.astype(np.float32),
-                    planar_distance_m=float(planar_distance),
+                    planar_distance_m=planar_distance,
                     used=True,
                 )
 
@@ -272,6 +277,7 @@ class OffsidePipeline:
                 bbox=bboxes_all[player_index],
                 bbox_score=float(np.asarray(bbox_scores_all[player_index]).squeeze()),
                 projection_debug=projection_debug,
+                keypoints_3d_h36m=keypoints_3d.astype(np.float32),
             )
             if not _should_keep_player(candidate):
                 continue

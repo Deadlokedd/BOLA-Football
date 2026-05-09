@@ -96,13 +96,13 @@ def render_projection_debug_artifacts(
         pitch_pairs=pitch_pairs,
     )
     artifacts: dict[str, np.ndarray] = {
-        "teams_cluster.jpg": draw_projection_debug_frame(
+        "teams_cluster.png": draw_projection_debug_frame(
             image,
             ordered_players,
             labels=labels,
         ),
-        "homography_plane.jpg": homography_plane,
-        "projection_pitch.jpg": draw_projection_debug_pitch(
+        "homography_plane.png": homography_plane,
+        "projection_pitch.png": draw_projection_debug_pitch(
             ordered_players,
             labels=labels,
         ),
@@ -119,10 +119,10 @@ def render_projection_debug_artifacts(
             attack_direction=effective_attack_direction,
         )
         cards.append(card)
-        artifacts[f"players/player_{player.index:02d}_projection.jpg"] = card
+        artifacts[f"players/player_{player.index:02d}_projection.png"] = card
 
     if cards:
-        artifacts["projection_players.jpg"] = _make_card_sheet(
+        artifacts["projection_players.png"] = _make_card_sheet(
             cards,
             columns=min(len(cards), 4),
         )
@@ -299,6 +299,8 @@ def draw_player_projection_debug_card(
         target_width=_CROP_PANEL_WIDTH,
         target_height=_CARD_SIZE[0],
     )
+
+    _draw_bbox_on_crop(crop_canvas, player, crop_origin, scale_x, scale_y, crop_canvas_origin)
 
     _draw_pose_skeleton_on_crop(
         crop_canvas,
@@ -1235,6 +1237,22 @@ def _draw_pitch_pair_reprojections(
     return errors
 
 
+def _draw_bbox_on_crop(
+    canvas: np.ndarray,
+    player: PlayerProjection,
+    crop_origin: tuple[int, int],
+    scale_x: float,
+    scale_y: float,
+    crop_canvas_origin: tuple[int, int],
+) -> None:
+    ox, oy = crop_origin
+    cx, cy = crop_canvas_origin
+    x0, y0, x1, y1 = _bbox_to_ints(player.bbox)
+    pt1 = _crop_point(np.array([x0, y0]), ox, oy, scale_x, scale_y, cx, cy)
+    pt2 = _crop_point(np.array([x1, y1]), ox, oy, scale_x, scale_y, cx, cy)
+    cv2.rectangle(canvas, pt1, pt2, (255, 255, 255), 1, cv2.LINE_AA)
+
+
 def _extract_debug_crop(
     image: np.ndarray,
     player: PlayerProjection,
@@ -1274,9 +1292,9 @@ def _extract_debug_crop(
     content_width = max(1, content_x1 - content_x0)
     content_height = max(1, content_y1 - content_y0)
 
-    pad_x = int(round(content_width * 0.14)) + 14
-    pad_top = int(round(content_height * 0.16)) + 14
-    pad_bottom = int(round(content_height * 0.16)) + 14
+    pad_x = int(round(content_width * 0.14)) + 40
+    pad_top = int(round(content_height * 0.16)) + 40
+    pad_bottom = int(round(content_height * 0.16)) + 40
 
     crop_x0 = max(0, content_x0 - pad_x)
     crop_y0 = max(0, content_y0 - pad_top)
